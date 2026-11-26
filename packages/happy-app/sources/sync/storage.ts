@@ -506,8 +506,21 @@ export const storage = create<StorageState>()((set, get) => {
                 const existingEffortLevel = state.sessions[session.id]?.effortLevel ?? null;
                 const resolvedEffortLevel = existingEffortLevel ?? savedEffortLevels[session.id] ?? session.effortLevel ?? null;
 
+                // Server versions only grow, but snapshots reach this point out of
+                // order: a sessions fetch can return a row read before an
+                // update-session that was already applied, and an update-session
+                // handler parked on the sessions sync resumes only after the whole
+                // queue drains. Never let older metadata or agent state replace
+                // newer; a phone-spawned OMP session otherwise lost its model list
+                // to the flavor-only metadata version written just before it.
+                const existing = state.sessions[session.id];
+                const keepMetadata = existing !== undefined && existing.metadataVersion > session.metadataVersion;
+                const keepAgentState = existing !== undefined && existing.agentStateVersion > session.agentStateVersion;
+
                 mergedSessions[session.id] = {
                     ...session,
+                    ...(keepMetadata ? { metadata: existing.metadata, metadataVersion: existing.metadataVersion } : {}),
+                    ...(keepAgentState ? { agentState: existing.agentState, agentStateVersion: existing.agentStateVersion } : {}),
                     active,
                     presence,
                     draft: existingDraft || savedDraft || session.draft || null,
