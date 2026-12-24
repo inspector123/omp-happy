@@ -2358,6 +2358,106 @@ describe('runOmp', () => {
     await runPromise;
   });
 
+  it('expires an unanswered sudo prompt when its bash call ends', async () => {
+    vi.useFakeTimers();
+    const runPromise = runOmp({ credentials, startedBy: 'daemon' });
+    await settleMicrotasks();
+    mocks.emitBridgeFrame({ type: 'ready', protocolVersion: 1, sessionId: 'omp-sudo-expire' });
+    await vi.advanceTimersByTimeAsync(1);
+
+    child.emitData('\u001b[2K│ [sudo] password for zarathustra: \u001b[0m│\r\n');
+    mocks.emitBridgeFrame({
+      type: 'agent_event',
+      event: {
+        type: 'tool_execution_start',
+        toolCallId: 'sudo-call',
+        toolName: 'bash',
+        args: { command: 'sudo true' },
+      },
+    });
+    const promptCall = mocks.mockSession.sendAgentMessage.mock.calls.find(([, message]) =>
+      isRecord(message) && message.type === 'permission-request' && message.description === '[sudo] password for zarathustra:'
+    );
+    expect(promptCall).toBeDefined();
+    const promptMessage = promptCall?.[1];
+    if (!isRecord(promptMessage) || typeof promptMessage.permissionId !== 'string') {
+      throw new Error('Expected an inline PTY password prompt');
+    }
+
+    mocks.emitBridgeFrame({
+      type: 'agent_event',
+      event: {
+        type: 'tool_execution_end',
+        toolCallId: 'sudo-call',
+        toolName: 'bash',
+        result: { content: [{ type: 'text', text: 'done' }] },
+        isError: false,
+      },
+    });
+    expect(mocks.mockSession.sendAgentMessage).toHaveBeenCalledWith('omp', expect.objectContaining({
+      type: 'tool-result',
+      callId: promptMessage.permissionId,
+      output: 'The command finished before a password was entered.',
+      isError: true,
+    }));
+    expect(child.write).not.toHaveBeenCalled();
+
+    child.emitExit(0);
+    await vi.advanceTimersByTimeAsync(200);
+    await runPromise;
+  });
+
+  it('expires an unanswered sudo prompt when the turn ends', async () => {
+    vi.useFakeTimers();
+    const runPromise = runOmp({ credentials, startedBy: 'daemon' });
+    await settleMicrotasks();
+    mocks.emitBridgeFrame({ type: 'ready', protocolVersion: 1, sessionId: 'omp-sudo-turn' });
+    await vi.advanceTimersByTimeAsync(1);
+    mocks.emitBridgeFrame({ type: 'agent_event', event: { type: 'agent_start' } });
+
+    child.emitData('\u001b[2K│ [sudo] password for zarathustra: \u001b[0m│\r\n');
+    mocks.emitBridgeFrame({
+      type: 'agent_event',
+      event: {
+        type: 'tool_execution_start',
+        toolCallId: 'sudo-call',
+        toolName: 'bash',
+        args: { command: 'sudo true' },
+      },
+    });
+    const promptCall = mocks.mockSession.sendAgentMessage.mock.calls.find(([, message]) =>
+      isRecord(message) && message.type === 'permission-request' && message.description === '[sudo] password for zarathustra:'
+    );
+    expect(promptCall).toBeDefined();
+    const promptMessage = promptCall?.[1];
+    if (!isRecord(promptMessage) || typeof promptMessage.permissionId !== 'string') {
+      throw new Error('Expected an inline PTY password prompt');
+    }
+
+    mocks.emitBridgeFrame({ type: 'agent_event', event: { type: 'agent_end' } });
+    expect(mocks.mockSession.sendAgentMessage).toHaveBeenCalledWith('omp', expect.objectContaining({
+      type: 'tool-result',
+      callId: promptMessage.permissionId,
+      output: 'The command finished before a password was entered.',
+      isError: true,
+    }));
+    expect(mocks.mockSession.sendAgentMessage).toHaveBeenCalledWith('omp', expect.objectContaining({ type: 'task_complete' }));
+
+    mocks.emitBridgeFrame({
+      type: 'agent_event',
+      event: {
+        type: 'tool_execution_end',
+        toolCallId: 'sudo-call',
+        toolName: 'bash',
+        result: { content: [{ type: 'text', text: 'done' }] },
+        isError: false,
+      },
+    });
+    child.emitExit(0);
+    await vi.advanceTimersByTimeAsync(200);
+    await runPromise;
+  });
+
   it('routes remote OMP ask requests and answers through the permission RPC', async () => {
     vi.useFakeTimers();
     const runPromise = runOmp({ credentials, startedBy: 'daemon' });
