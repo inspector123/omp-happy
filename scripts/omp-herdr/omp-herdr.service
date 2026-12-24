@@ -1,0 +1,18 @@
+# Repo source of ~/.config/systemd/user/omp-herdr.service; scripts/omp-herdr/install.sh symlinks it.
+[Unit]
+Description=herdr server for omp-happy (headless pane host for phone-spawned OMP sessions)
+After=default.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/herdr server
+# herdr restores every saved workspace on start; a low fd limit made it stop
+# answering on its socket (hundreds of workspaces exhausted 1024 fds).
+LimitNOFILE=65536
+Restart=always
+RestartSec=3
+# No NoNewPrivileges: every OMP session runs under herdr and inherits the flag,
+# which makes sudo fail with "no new privileges" in all agent shells.
+
+[Install]
+WantedBy=default.target

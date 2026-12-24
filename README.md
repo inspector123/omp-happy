@@ -4,7 +4,7 @@ This repository connects the native OMP terminal application to the OMP companio
 
 **Demo:** [vance.sereda.club](https://vance.sereda.club/) has a recording of the phone app driving an OMP session on a local Qwen model, with notes on how it works.
 
-This document covers the native Pi extension bridge. It does not describe the older generic ACP integration in `scripts/omp-run.sh`.
+**How OMP is connected, in one paragraph:** OMP sessions use an OMP extension, `packages/happy-cli/scripts/omp-happy-bridge.mjs`, that is loaded into the real OMP terminal application. The extension reports what OMP does and accepts commands from the companion. OMP sessions do not use the Agent Client Protocol (ACP) and do not use OMP's RPC mode. Earlier attempts with both are still in the repository but nothing starts them; see [Which OMP integration is in use](#which-omp-integration-is-in-use).
 
 To set up a new computer, follow [`OMP-HAPPY-SETUP.md`](OMP-HAPPY-SETUP.md) from top to bottom; its "Checklist for a new OMP computer" lists every step in order. This document explains how the pieces work once they are installed.
 
@@ -68,9 +68,9 @@ In a development checkout, `pnpm cli X` and `node packages/happy-cli/bin/happy.m
 | `happy server` | Runs the self-hosted relay/server independently of OMP. |
 | `happy connect` | Manages inherited AI-vendor connection settings. Native OMP continues to use its own provider configuration. |
 | `happy sandbox` | Manages inherited Happy sandbox settings. The native bridge currently launches the OMP PTY directly; do not assume this command wraps native OMP in a sandbox. |
-| `happy resume <happy-session-id>` | Recognizes OMP metadata, but currently resumes OMP through the older `acp omp --resume-omp` path rather than this native Pi extension bridge. |
-| `happy acp omp ...` | Starts the older generic ACP integration, not the native extension bridge. |
-| `happy omp-rpc` | Starts a separate prototype RPC wrapper, not the native extension bridge. |
+| `happy resume <happy-session-id>` | Resumes an OMP session through the native extension bridge by running `happy omp --yolo -- --resume <omp-session-id>`. |
+| `happy acp omp ...` | Starts the first, abandoned ACP attempt. It is unused and does not load the extension. |
+| `happy omp-rpc` | Starts an abandoned prototype that drives OMP through its RPC mode. It is unused and does not load the extension. |
 | `happy`, `happy claude`, `happy codex`, `happy gemini`, `happy openclaw` | Start their respective inherited backends. They do not run within an OMP session. |
 
 Arguments intended for native OMP must follow `--` when the internal native bridge command is invoked directly:
@@ -595,6 +595,8 @@ User creates an OMP session in the companion
 
 The daemon waits up to 15 seconds for the new wrapper to report its encrypted companion session ID. This correlates the process/terminal (herdr pane or tmux window) with the chat visible in the app.
 
+Resuming an OMP chat from the companion (`resume-happy-session`) starts `happy omp --yolo -- --resume <omp-session-id>` in a new herdr pane the same way, and falls back to a regular child process when herdr is unavailable. If a herdr server process is running but does not answer on its socket, the daemon falls back instead of starting a second herdr server.
+
 ## Herdr and desktop attach
 
 Herdr (herdr.dev) is a terminal multiplexer for AI coding agents. It hosts the
@@ -765,21 +767,27 @@ A locally started bridged terminal is already attached, and a daemon session sta
 
 New companion chats receive the bundled `autoResume: false` overlay. Do not remove or reorder that overlay. Use an explicit OMP resume argument only when resuming is intended.
 
-## Native bridge versus legacy ACP path
+## Which OMP integration is in use
 
-This repository contains two OMP integrations:
+Only the extension bridge is in use. The daemon, the launcher, `happy omp`, `happy resume`, and phone-started sessions all start OMP the same way: the real OMP terminal application with `--extension omp-happy-bridge.mjs`.
 
-```text
-packages/happy-cli/scripts/omp-happy-launcher.sh
-`-- internal `omp` command
-    `-- native OMP TUI + bundled Pi extension bridge
+| Integration | Entry point | Status | Local terminal UI |
+|---|---|---|---|
+| Extension bridge | `happy omp`, `packages/happy-cli/scripts/omp-happy-launcher.sh` | In use for every OMP session | Yes |
+| ACP | `happy acp omp`, `scripts/omp-run.sh` | First attempt, abandoned, unused | No |
+| RPC mode | `happy omp-rpc` | Prototype, abandoned, unused | No |
 
-scripts/omp-run.sh
-`-- internal `acp omp --local --yolo`
-    `-- older generic ACP integration
-```
+### Why ACP was abandoned
 
-Use the launcher/native internal `omp` command for the behavior documented here. The ACP script does not exercise `omp-happy-bridge.mjs` and should not be used to validate the Pi extension path.
+With ACP, the wrapper starts `omp acp` as a background subprocess and is its only client. There is no OMP terminal UI on the computer, so the companion app becomes the only way to see or drive the session. ACP also carries less than OMP produces natively, so real-time details were missing in the app. Loading an extension into the normal OMP terminal application keeps the local client and gives the wrapper OMP's own events.
+
+### Why the code and messages still say "acp"
+
+- `packages/happy-cli/src/agent/acp/` is the generic ACP runner inherited from Happy. It still serves `happy acp <agent>` for other agents such as Gemini and OpenCode. Its `omp` entry and `scripts/omp-run.sh` are leftovers from the first attempt.
+- Messages sent to the app are tagged `content.type: 'acp'`. This is a legacy wire-format name that the app expects for every agent. The extension bridge uses the same tag, and it does not mean ACP is running.
+- The launcher passes `omp acp` straight to the real OMP binary. That keeps OMP's own ACP server usable from editors and has nothing to do with the companion.
+
+To check a running session, look at its process arguments: an extension-bridge session contains `--extension` followed by the path to `omp-happy-bridge.mjs`. Do not use the ACP or RPC entry points to validate bridge behavior, because they never load the extension.
 
 ## Current limitations
 

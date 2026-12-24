@@ -23,7 +23,7 @@ import { statSync } from 'fs';
 import { join } from 'path';
 import { projectPath } from '@/projectPath';
 import { getTmuxUtilities, isTmuxAvailable, parseTmuxSessionIdentifier, formatTmuxSessionIdentifier } from '@/utils/tmux';
-import { buildHerdrPaneEnv, ensureHerdrOmpShim, ensureHerdrServerRunning, isHerdrAvailable, renameHerdrWorkspaceForPane, spawnInHerdr } from '@/utils/herdr';
+import { buildHerdrPaneEnv, closeHerdrWorkspaceForPane, ensureHerdrOmpShim, ensureHerdrServerRunning, isHerdrAvailable, renameHerdrWorkspaceForPane, spawnInHerdr } from '@/utils/herdr';
 import { expandEnvironmentVariables } from '@/utils/expandEnvVars';
 import { detectCLIAvailability } from '@/utils/detectCLI';
 import { buildResumeLaunch } from '@/resume/handleResumeCommand';
@@ -261,6 +261,84 @@ export async function startDaemon(): Promise<void> {
       }
     };
 
+    // Host an OMP wrapper in a fresh herdr pane so the desktop can attach to
+    // the exact live terminal later. `cliArgs` are the happy CLI arguments
+    // (starting with `omp`). Returns null when herdr is unavailable or the
+    // pane could not be started, so the caller can fall back.
+    const spawnOmpInHerdr = async ({
+      cliArgs,
+      cwd,
+      extraEnv,
+      directoryCreated = false,
+    }: {
+      cliArgs: string[];
+      cwd: string;
+      extraEnv: Record<string, string>;
+      directoryCreated?: boolean;
+    }): Promise<SpawnSessionResult | null> => {
+      if (!(await isHerdrAvailable())) {
+        logger.debug('[DAEMON RUN] herdr not available, OMP session will use tmux/regular spawning');
+        return null;
+      }
+      try {
+        await ensureHerdrServerRunning();
+        const shimPath = await ensureHerdrOmpShim();
+        const cliPath = join(projectPath(), 'dist', 'index.mjs');
+        const fullCommand = `${shimPath} --no-warnings --no-deprecation ${cliPath}${cliArgs.map((arg) => ` ${shellescape(arg)}`).join('')}`;
+        const herdrLabel = `happy-${Date.now()}-omp`;
+        logger.debug(`[DAEMON RUN] Attempting to spawn OMP session in herdr: ${herdrLabel}`);
+
+        const herdrResult = await spawnInHerdr({
+          command: fullCommand,
+          cwd,
+          env: buildHerdrPaneEnv(extraEnv),
+          label: herdrLabel,
+        });
+
+        if (!herdrResult.success || !herdrResult.pid || !herdrResult.paneId) {
+          logger.debug(`[DAEMON RUN] Failed to spawn in herdr: ${herdrResult.error}, falling back to tmux/regular spawning`);
+          return null;
+        }
+        const { pid, paneId } = herdrResult;
+        logger.debug(`[DAEMON RUN] Successfully spawned in herdr pane: ${paneId}, PID: ${pid}`);
+
+        pidToTrackedSession.set(pid, {
+          startedBy: 'daemon',
+          agent: 'omp',
+          pid,
+          herdrPaneId: paneId,
+          directoryCreated,
+          message: directoryCreated
+            ? `The path '${cwd}' did not exist. We created a new folder and spawned a new session in herdr pane '${paneId}'. Use 'herdr agent attach ${paneId}' to view the session.`
+            : `Spawned new session in herdr pane '${paneId}'. Use 'herdr agent attach ${paneId}' to view the session.`
+        });
+
+        logger.debug(`[DAEMON RUN] Waiting for session webhook for PID ${pid} (herdr)`);
+        return await new Promise<SpawnSessionResult>((resolve) => {
+          const timeout = setTimeout(() => {
+            pidToAwaiter.delete(pid);
+            logger.debug(`[DAEMON RUN] Session webhook timeout for PID ${pid} (herdr)`);
+            resolve({
+              type: 'error',
+              errorMessage: `Session webhook timeout for PID ${pid} (herdr)`
+            });
+          }, 15_000);
+
+          pidToAwaiter.set(pid, (completedSession) => {
+            clearTimeout(timeout);
+            logger.debug(`[DAEMON RUN] Session ${completedSession.happySessionId} fully spawned with webhook (herdr)`);
+            resolve({
+              type: 'success',
+              sessionId: completedSession.happySessionId!
+            });
+          });
+        });
+      } catch (error) {
+        logger.debug(`[DAEMON RUN] Herdr spawn failed: ${error instanceof Error ? error.message : String(error)}, falling back to tmux/regular spawning`);
+        return null;
+      }
+    };
+
     // Spawn a new session (sessionId reserved for future --resume functionality)
     const spawnSession = async (options: SpawnSessionOptions): Promise<SpawnSessionResult> => {
       logger.debugLargeJson('[DAEMON RUN] Spawning session', options);
@@ -416,73 +494,18 @@ export async function startDaemon(): Promise<void> {
           }
         }
 
-        // Phone-created OMP sessions prefer herdr: a persistent pane the
-        // desktop can attach to the exact live terminal later. When herdr
-        // is unavailable or the spawn fails, the tmux path below remains
-        // the fallback (then regular spawning).
+        // Phone-created OMP sessions prefer herdr. When herdr is unavailable
+        // or the spawn fails, the tmux path below remains the fallback (then
+        // regular spawning).
         if (options.agent === 'omp') {
-          const herdrAvailable = await isHerdrAvailable();
-          if (herdrAvailable) {
-            try {
-              await ensureHerdrServerRunning();
-              const shimPath = await ensureHerdrOmpShim();
-              const cliPath = join(projectPath(), 'dist', 'index.mjs');
-              const ompArgs = buildOmpSessionArgs(options).map((arg) => ` ${shellescape(arg)}`).join('');
-              const fullCommand = `${shimPath} --no-warnings --no-deprecation ${cliPath} omp --yolo --started-by daemon${ompArgs}`;
-              const herdrLabel = `happy-${Date.now()}-omp`;
-              logger.debug(`[DAEMON RUN] Attempting to spawn OMP session in herdr: ${herdrLabel}`);
-
-              const herdrResult = await spawnInHerdr({
-                command: fullCommand,
-                cwd: directory,
-                env: buildHerdrPaneEnv(extraEnv),
-                label: herdrLabel,
-              });
-
-              if (herdrResult.success && herdrResult.pid && herdrResult.paneId) {
-                logger.debug(`[DAEMON RUN] Successfully spawned in herdr pane: ${herdrResult.paneId}, PID: ${herdrResult.pid}`);
-
-                const trackedSession: TrackedSession = {
-                  startedBy: 'daemon',
-                  agent: 'omp',
-                  pid: herdrResult.pid,
-                  herdrPaneId: herdrResult.paneId,
-                  directoryCreated,
-                  message: directoryCreated
-                    ? `The path '${directory}' did not exist. We created a new folder and spawned a new session in herdr pane '${herdrResult.paneId}'. Use 'herdr agent attach ${herdrResult.paneId}' to view the session.`
-                    : `Spawned new session in herdr pane '${herdrResult.paneId}'. Use 'herdr agent attach ${herdrResult.paneId}' to view the session.`
-                };
-
-                pidToTrackedSession.set(herdrResult.pid, trackedSession);
-
-                logger.debug(`[DAEMON RUN] Waiting for session webhook for PID ${herdrResult.pid} (herdr)`);
-                return new Promise((resolve) => {
-                  const timeout = setTimeout(() => {
-                    pidToAwaiter.delete(herdrResult.pid!);
-                    logger.debug(`[DAEMON RUN] Session webhook timeout for PID ${herdrResult.pid} (herdr)`);
-                    resolve({
-                      type: 'error',
-                      errorMessage: `Session webhook timeout for PID ${herdrResult.pid} (herdr)`
-                    });
-                  }, 15_000);
-
-                  pidToAwaiter.set(herdrResult.pid!, (completedSession) => {
-                    clearTimeout(timeout);
-                    logger.debug(`[DAEMON RUN] Session ${completedSession.happySessionId} fully spawned with webhook (herdr)`);
-                    resolve({
-                      type: 'success',
-                      sessionId: completedSession.happySessionId!
-                    });
-                  });
-                });
-              }
-
-              logger.debug(`[DAEMON RUN] Failed to spawn in herdr: ${herdrResult.error}, falling back to tmux/regular spawning`);
-            } catch (error) {
-              logger.debug(`[DAEMON RUN] Herdr spawn failed: ${error instanceof Error ? error.message : String(error)}, falling back to tmux/regular spawning`);
-            }
-          } else {
-            logger.debug('[DAEMON RUN] herdr not available, OMP session will use tmux/regular spawning');
+          const herdrSpawn = await spawnOmpInHerdr({
+            cliArgs: ['omp', '--yolo', '--started-by', 'daemon', ...buildOmpSessionArgs(options)],
+            cwd: directory,
+            extraEnv,
+            directoryCreated,
+          });
+          if (herdrSpawn) {
+            return herdrSpawn;
           }
         }
 
@@ -808,18 +831,28 @@ export async function startDaemon(): Promise<void> {
 
         await fs.access(launch.cwd);
 
+        const reconnectEnv: Record<string, string> = {
+          HAPPY_RECONNECT_SESSION_ID: happySessionId,
+          HAPPY_RECONNECT_ENCRYPTION_KEY: encodeBase64(tracked.encryption.encryptionKey),
+          HAPPY_RECONNECT_ENCRYPTION_VARIANT: tracked.encryption.encryptionVariant,
+          HAPPY_RECONNECT_SEQ: String(tracked.encryption.seq),
+          HAPPY_RECONNECT_METADATA_VERSION: String(tracked.encryption.metadataVersion),
+          HAPPY_RECONNECT_AGENT_STATE_VERSION: String(tracked.encryption.agentStateVersion),
+        };
+
+        // Resumed OMP sessions get a herdr pane like freshly spawned ones,
+        // so they stay attachable from the desktop.
+        if (launch.args[0] === 'omp') {
+          const herdrSpawn = await spawnOmpInHerdr({ cliArgs: launch.args, cwd: launch.cwd, extraEnv: reconnectEnv });
+          if (herdrSpawn) {
+            return herdrSpawn;
+          }
+        }
+
         return spawnTrackedHappyProcess({
           args: launch.args,
           cwd: launch.cwd,
-          env: {
-            ...process.env,
-            HAPPY_RECONNECT_SESSION_ID: happySessionId,
-            HAPPY_RECONNECT_ENCRYPTION_KEY: encodeBase64(tracked.encryption.encryptionKey),
-            HAPPY_RECONNECT_ENCRYPTION_VARIANT: tracked.encryption.encryptionVariant,
-            HAPPY_RECONNECT_SEQ: String(tracked.encryption.seq),
-            HAPPY_RECONNECT_METADATA_VERSION: String(tracked.encryption.metadataVersion),
-            HAPPY_RECONNECT_AGENT_STATE_VERSION: String(tracked.encryption.agentStateVersion),
-          },
+          env: { ...process.env, ...reconnectEnv },
         });
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : (error && typeof error === 'object' ? JSON.stringify(error) : String(error));
@@ -857,8 +890,9 @@ export async function startDaemon(): Promise<void> {
             }
           }
 
-          pidToTrackedSession.delete(pid);
-          logger.debug(`[DAEMON RUN] Removed session ${sessionId} from tracking`);
+          // Keep the session resumable after a stop, like any other exit.
+          onChildExited(pid);
+          logger.debug(`[DAEMON RUN] Stopped tracking session ${sessionId}`);
           return true;
         }
       }
@@ -870,6 +904,12 @@ export async function startDaemon(): Promise<void> {
     // Handle child process exit — preserve session data for resume
     const onChildExited = (pid: number) => {
       const session = pidToTrackedSession.get(pid);
+      if (session?.herdrPaneId) {
+        // herdr restores every saved workspace on server start and re-runs
+        // the pane command, which would resurrect this dead session as a
+        // fresh process. Close the workspace; resume spawns a fresh pane.
+        closeHerdrWorkspaceForPane(session.herdrPaneId).catch(() => {});
+      }
       if (session?.happySessionId && session.encryption) {
         sessionIdToFinishedSession.set(session.happySessionId, session);
         logger.debug(`[DAEMON RUN] Process PID ${pid} exited, preserved session ${session.happySessionId} for resume`);
@@ -972,9 +1012,10 @@ export async function startDaemon(): Promise<void> {
           // Check if process is still alive (signal 0 doesn't kill, just checks)
           process.kill(pid, 0);
         } catch (error) {
-          // Process is dead, remove from tracking
+          // Process is dead (herdr/tmux-hosted sessions have no exit event);
+          // keep it resumable like a child that exited.
           logger.debug(`[DAEMON RUN] Removing stale session with PID ${pid} (process no longer exists)`);
-          pidToTrackedSession.delete(pid);
+          onChildExited(pid);
         }
       }
 

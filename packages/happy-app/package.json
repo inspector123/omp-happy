@@ -128,6 +128,7 @@
     "expo-local-authentication": "~55.0.0",
     "expo-localization": "~55.0.0",
     "expo-mail-composer": "~55.0.0",
+    "expo-media-library": "~55.0.21",
     "expo-mesh-gradient": "~55.0.0",
     "expo-modules-core": "~55.0.17",
     "expo-navigation-bar": "~55.0.0",

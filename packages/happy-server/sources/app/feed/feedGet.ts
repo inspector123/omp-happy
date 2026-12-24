@@ -1,5 +1,5 @@
 import { Context } from "@/context";
-import { FeedOptions, FeedResult } from "./types";
+import { FeedBodySchema, FeedOptions, FeedResult } from "./types";
 import { Prisma } from "@prisma/client";
 import { Tx } from "@/storage/inTx";
 
@@ -16,8 +16,14 @@ export async function feedGet(
     const limit = options?.limit ?? 100;
     const cursor = options?.cursor;
 
-    // Build where clause for cursor pagination
-    const where: Prisma.UserFeedItemWhereInput = { userId: ctx.uid };
+    // Build where clause for cursor pagination. Rows written by removed features
+    // (such as peer_message) are skipped, because the route's response schema rejects them.
+    const where: Prisma.UserFeedItemWhereInput = {
+        userId: ctx.uid,
+        OR: FeedBodySchema.options.map(option => ({
+            body: { path: ['kind'], equals: option.shape.kind.value }
+        }))
+    };
 
     if (cursor?.before !== undefined) {
         if (cursor.before.startsWith('0-')) {

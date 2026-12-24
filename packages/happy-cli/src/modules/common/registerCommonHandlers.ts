@@ -149,6 +149,8 @@ export interface SpawnSessionOptions {
     forkOmpSessionId?: string;
     /** Model the spawned omp session starts with (`omp --model`), for example `zlocal/glm-5.3-flash`. */
     ompModel?: string;
+    /** Thinking level the spawned omp session starts with (`omp --thinking`), for example `medium` or `high`. */
+    ompThinkingLevel?: string;
     /** Happy session id this fork was branched from (lineage). */
     parentSessionId?: string;
     /** Happy message id used as the rewind point (only set for "duplicate"). */

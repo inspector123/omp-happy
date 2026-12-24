@@ -911,6 +911,8 @@ export const it: TranslationStructure = {
         codeCopied: 'Codice copiato',
         copyFailed: 'Copia non riuscita',
         mermaidRenderFailed: 'Impossibile renderizzare il diagramma mermaid',
+        mermaidExpand: 'Apri diagramma',
+        mermaidClose: 'Chiudi diagramma',
     },
 
     artifacts: {

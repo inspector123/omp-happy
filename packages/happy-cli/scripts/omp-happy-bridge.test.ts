@@ -149,6 +149,7 @@ describe('OMP Happy bridge models', () => {
       { models: { current: () => currentModel } },
     )).toEqual({
       thoughtLevels: [
+        { code: 'auto', value: 'Auto' },
         { code: 'off', value: 'Off' },
         { code: 'minimal', value: 'Minimal' },
         { code: 'low', value: 'Low' },

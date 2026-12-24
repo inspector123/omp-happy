@@ -91,7 +91,7 @@ type V3PostSessionMessagesResponse = {
 };
 
 /** Server-side cap on one encrypted attachment blob (happy-server attachmentRoutes MAX_FILE_SIZE). */
-export const ATTACHMENT_MAX_ENCRYPTED_BYTES = 50 * 1024 * 1024;
+export const ATTACHMENT_MAX_ENCRYPTED_BYTES = 200 * 1024 * 1024;
 /** NaCl secretbox nonce (24) + Poly1305 tag (16) added by encryptBlob. */
 export const ATTACHMENT_ENCRYPTION_OVERHEAD_BYTES = 40;
 /** Largest plaintext file that still fits under the server cap once encrypted. */
@@ -500,7 +500,7 @@ export class ApiSessionClient extends EventEmitter {
                 headers: {
                     'Content-Type': `multipart/form-data; boundary=${boundary}`,
                 },
-                timeout: 60000,
+                timeout: 10 * 60_000,
                 maxBodyLength: ATTACHMENT_MAX_ENCRYPTED_BYTES + 64 * 1024,
             });
             return;
@@ -514,7 +514,7 @@ export class ApiSessionClient extends EventEmitter {
 
         await axios.put(uploadUrl, Buffer.from(encrypted), {
             headers,
-            timeout: 60000,
+            timeout: 10 * 60_000,
             maxBodyLength: ATTACHMENT_MAX_ENCRYPTED_BYTES,
         });
     }

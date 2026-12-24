@@ -174,6 +174,8 @@ export interface SpawnSessionOptions {
     forkOmpSessionId?: string;
     /** Model the spawned omp session starts with, as an OMP model code such as `zlocal/glm-5.3-flash`. */
     ompModel?: string;
+    /** Thinking level the spawned omp session starts with (`omp --thinking`), such as `medium` or `high`. */
+    ompThinkingLevel?: string;
     /** Happy session id this fork was branched from (lineage). */
     parentSessionId?: string;
     /** Happy message id used as the rewind point (only set for "duplicate"). */
@@ -237,7 +239,7 @@ export interface ResumeSessionOptions {
  */
 export async function machineSpawnNewSession(options: SpawnSessionOptions): Promise<SpawnSessionResult> {
 
-    const { machineId, directory, approvedNewDirectoryCreation = false, token, agent, resumeClaudeSessionId, resumeCodexThreadId, resumeOmpSessionId, forkOmpSessionId, ompModel, parentSessionId, forkedFromMessageId } = options;
+    const { machineId, directory, approvedNewDirectoryCreation = false, token, agent, resumeClaudeSessionId, resumeCodexThreadId, resumeOmpSessionId, forkOmpSessionId, ompModel, ompThinkingLevel, parentSessionId, forkedFromMessageId } = options;
 
     try {
         const result = await apiSocket.machineRPC<SpawnSessionResult, {
@@ -251,12 +253,13 @@ export async function machineSpawnNewSession(options: SpawnSessionOptions): Prom
             resumeOmpSessionId?: string,
             forkOmpSessionId?: string,
             ompModel?: string,
+            ompThinkingLevel?: string,
             parentSessionId?: string,
             forkedFromMessageId?: string,
         }>(
             machineId,
             'spawn-happy-session',
-            { type: 'spawn-in-directory', directory, approvedNewDirectoryCreation, token, agent, resumeClaudeSessionId, resumeCodexThreadId, resumeOmpSessionId, forkOmpSessionId, ompModel, parentSessionId, forkedFromMessageId }
+            { type: 'spawn-in-directory', directory, approvedNewDirectoryCreation, token, agent, resumeClaudeSessionId, resumeCodexThreadId, resumeOmpSessionId, forkOmpSessionId, ompModel, ompThinkingLevel, parentSessionId, forkedFromMessageId }
         );
         return result;
     } catch (error) {

@@ -29,7 +29,13 @@ vi.mock('react-native-mmkv', () => {
 
 import { apiSocket } from '@/sync/apiSocket';
 import { machineBash } from '@/sync/ops';
-import { getCachedOmpModels, refreshOmpModels, type OmpModelOption } from './ompModels';
+import {
+    buildOmpEffortLevels,
+    getCachedOmpDefaultThinkingLevel,
+    getCachedOmpModels,
+    refreshOmpModels,
+    type OmpModelOption,
+} from './ompModels';
 
 const mockedMachineBash = vi.mocked(machineBash);
 const mockedMachineRPC = vi.mocked(apiSocket.machineRPC);
@@ -149,5 +155,31 @@ describe('OMP model refresh through the daemon snapshot', () => {
 
         await expect(refreshOmpModels('machine-empty')).rejects.toThrow('catalog unavailable');
         expect(getCachedOmpModels('machine-empty')).toBeNull();
+    });
+
+    it('propagates defaultThinkingLevel and per-model thinkingLevels into buildOmpEffortLevels', async () => {
+        mockStamp(['1793047988 7675904']);
+        mockedMachineRPC.mockResolvedValueOnce({
+            models: [
+                { key: 'zlocal/muse', name: 'zlocal/muse', description: 'Muse', thinkingLevels: ['low', 'medium', 'high', 'xhigh'] },
+                { key: 'anthropic/opus', name: 'anthropic/opus', description: 'Opus', thinkingLevels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+            ],
+            defaultModel: 'zlocal/muse',
+            defaultThinkingLevel: 'auto',
+            fetchedAt: Date.now(),
+            refreshing: false,
+            error: null,
+        });
+
+        const models = await refreshOmpModels('machine-thinking');
+        expect(getCachedOmpDefaultThinkingLevel('machine-thinking')).toBe('auto');
+        expect(models[0].thinkingLevels).toEqual(['low', 'medium', 'high', 'xhigh']);
+
+        const museEfforts = buildOmpEffortLevels(models[0], 'auto');
+        expect(museEfforts.map((e) => e.key)).toEqual(['default', 'off', 'low', 'medium', 'high', 'xhigh', 'auto']);
+        expect(museEfforts[0].name).toBe('auto (default)');
+
+        const opusEfforts = buildOmpEffortLevels(models[2], 'auto');
+        expect(opusEfforts.map((e) => e.key)).toEqual(['default', 'off', 'low', 'medium', 'high', 'xhigh', 'max', 'auto']);
     });
 });

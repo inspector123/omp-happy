@@ -673,6 +673,23 @@ A fork copies an OMP chat into a new chat so one step can go to a different mode
 - The back arrow at the top right of a forked chat returns to the original chat. The original's info screen does not list its forks; find them in the chat list by their `Fork:` title.
 - Forking needs the computer online and a CLI and app built from this repository. Forking from a specific earlier message is only available for Claude and Codex chats.
 
+### Antigravity conversation in the app (web bridge)
+
+`happy antigravity` puts one Antigravity conversation into a Happy chat. It drives the antigravity.google.com remote-control page in a background tab of a browser that is already signed in to the Antigravity account, over the Chrome DevTools Protocol, the way a person uses the page. It does not call `agy acp` or any Antigravity API.
+
+- The chat shows the conversation's history once, then each user message, agent reply and task notice when it is final. The thinking indicator follows the page's Cancel button.
+- A message typed in the app is typed into the page and sent. While the agent works it waits and is sent when the agent is idle; a message the page queues is sent with **Send now** after 10 seconds of idle. The stop button presses the page's **Cancel**.
+- Restarts continue the same chat (the session tag is fixed per conversation for accounts with a shared secret). Messages already in the chat are never typed into Antigravity again.
+- A closed tab, a reloaded page or a browser restart is repaired within seconds. If the instance that held the conversation disappears (an `agy` restart gets a new instance name), the bridge searches the other online instances for the conversation title. Page reloads are limited to one every 5 minutes.
+- State (tab, instance, conversation id, what was posted) is in `$HAPPY_HOME_DIR/antigravity/<conversation>.json`.
+
+```bash
+happy antigravity --conversation cja --cdp-port-file ~/.roxy-cdp-port-gmail \
+  [--instance amd-hollow-orbit] [--ensure-browser "<command that starts the browser>"]
+```
+
+On the workstation it runs as the systemd user unit `omp-happy-antigravity.service` (`scripts/omp-happy-antigravity/install.sh`). Archiving the chat in the app stops it; start it again with `systemctl --user start omp-happy-antigravity`.
+
 ### Checklist for a new OMP computer
 
 1. Native `omp` works on its own (step 1).

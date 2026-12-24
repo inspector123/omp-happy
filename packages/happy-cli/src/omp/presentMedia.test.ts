@@ -39,24 +39,36 @@ describe('presentMediaFiles', () => {
 
   it('reports each unusable path without uploading it or blocking the others', async () => {
     const good = join(dir, 'ok.webp');
-    const text = join(dir, 'notes.txt');
     const folder = join(dir, 'frames.png');
     const empty = join(dir, 'empty.gif');
     await writeFile(good, Buffer.from([9]));
-    await writeFile(text, 'hello');
     await mkdir(folder);
     await writeFile(empty, '');
     const upload = vi.fn(async () => 'ref');
 
-    const result = await presentMediaFiles([text, join(dir, 'missing.mp4'), folder, empty, good], upload);
+    const result = await presentMediaFiles([join(dir, 'missing.mp4'), folder, empty, good], upload);
 
     expect(upload).toHaveBeenCalledTimes(1);
     expect(result.media.map((item) => item.name)).toEqual(['ok.webp']);
-    expect(result.errors.map((failure) => failure.path)).toEqual([text, join(dir, 'missing.mp4'), folder, empty]);
-    expect(result.errors[0].error).toContain('Unsupported file type ".txt"');
-    expect(result.errors[1].error).toContain('ENOENT');
-    expect(result.errors[2].error).toBe('Not a regular file');
-    expect(result.errors[3].error).toBe('File is empty');
+    expect(result.errors.map((failure) => failure.path)).toEqual([join(dir, 'missing.mp4'), folder, empty]);
+    expect(result.errors[0].error).toContain('ENOENT');
+    expect(result.errors[1].error).toBe('Not a regular file');
+    expect(result.errors[2].error).toBe('File is empty');
+  });
+
+  it('presents audio for playback and any other file as a download', async () => {
+    const song = join(dir, 'Song.MP3');
+    const archive = join(dir, 'build.tar.xz');
+    await writeFile(song, Buffer.from([1]));
+    await writeFile(archive, Buffer.from([2]));
+
+    const result = await presentMediaFiles([song, archive], vi.fn(async () => 'ref'));
+
+    expect(result.media.map((item) => [item.mimeType, item.kind])).toEqual([
+      ['audio/mpeg', 'audio'],
+      ['application/octet-stream', 'file'],
+    ]);
+    expect(result.errors).toEqual([]);
   });
 
   it('accepts a file at the attachment limit and rejects one byte over it', async () => {
@@ -71,7 +83,7 @@ describe('presentMediaFiles', () => {
     const result = await presentMediaFiles([atLimit, overLimit], upload);
 
     expect(result.media.map((item) => [item.name, item.size])).toEqual([['at.mp4', ATTACHMENT_MAX_PLAINTEXT_BYTES]]);
-    expect(result.errors).toEqual([{ path: overLimit, error: 'File is 50.0 MB, over the 50.0 MB attachment limit' }]);
+    expect(result.errors).toEqual([{ path: overLimit, error: 'File is 200.0 MB, over the 200.0 MB attachment limit' }]);
   });
 
   it('reports upload failures per file', async () => {

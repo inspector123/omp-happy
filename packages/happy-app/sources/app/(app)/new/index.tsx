@@ -62,7 +62,13 @@ import { isRunningOnMac } from '@/utils/platform';
 import { getNewSessionSidebarLayout } from '@/utils/newSessionSidebarLayout';
 import { getAgentPickerItems, getModePickerItems } from '@/utils/newSessionPickerItems';
 import { resolveAgentDefaultConfig } from '@/sync/agentDefaults';
-import { getCachedOmpModels, refreshOmpModels } from '@/utils/ompModels';
+import {
+    buildOmpEffortLevels,
+    getCachedOmpDefaultThinkingLevel,
+    getCachedOmpModels,
+    refreshOmpModels,
+    type OmpModelOption,
+} from '@/utils/ompModels';
 
 // Agent icon assets
 const agentIcons = {
@@ -616,6 +622,8 @@ function NewSessionScreen() {
         setPermissionMode: s.setPermissionMode,
         modelMode: s.modelMode,
         setModelMode: s.setModelMode,
+        effortLevel: s.effortLevel,
+        setEffortLevel: s.setEffortLevel,
         sessionType: s.sessionType,
         setSessionType: s.setSessionType,
         worktreeKey: s.worktreeKey,
@@ -642,7 +650,8 @@ function NewSessionScreen() {
     const [effortIndex, setEffortIndex] = React.useState(0);
     const [isSpawning, setIsSpawning] = React.useState(false);
     const [activePicker, setActivePicker] = React.useState<PickerType | null>(null);
-    const [remoteOmpModels, setRemoteOmpModels] = React.useState<ModelMode[]>([]);
+    const [remoteOmpModels, setRemoteOmpModels] = React.useState<OmpModelOption[]>([]);
+    const [remoteOmpDefaultThinking, setRemoteOmpDefaultThinking] = React.useState<string | null>(null);
 
     // Config collapse — auto-collapses when typing, expands when empty
     const [isConfigExpanded, setIsConfigExpanded] = React.useState(true);
@@ -669,21 +678,25 @@ function NewSessionScreen() {
             || !selectedMachineOnline
         ) {
             setRemoteOmpModels([]);
+            setRemoteOmpDefaultThinking(null);
             return;
         }
 
         let cancelled = false;
         const cachedModels = getCachedOmpModels(selectedMachineId);
         setRemoteOmpModels(cachedModels ?? []);
+        setRemoteOmpDefaultThinking(getCachedOmpDefaultThinkingLevel(selectedMachineId));
         void refreshOmpModels(selectedMachineId)
             .then((models) => {
                 if (!cancelled) {
                     setRemoteOmpModels(models);
+                    setRemoteOmpDefaultThinking(getCachedOmpDefaultThinkingLevel(selectedMachineId));
                 }
             })
             .catch(() => {
                 if (!cancelled) {
                     setRemoteOmpModels([]);
+                    setRemoteOmpDefaultThinking(null);
                 }
             });
         return () => {
@@ -820,10 +833,13 @@ function NewSessionScreen() {
     const currentModel = modelModes[modelIndex] ?? modelModes[0];
     const currentModelKey = currentModel?.key ?? 'default';
 
-    const effortLevels = React.useMemo<EffortLevel[]>(
-        () => getEffortLevelsForModel(selectedAgent, currentModelKey),
-        [selectedAgent, currentModelKey],
-    );
+    const effortLevels = React.useMemo<EffortLevel[]>(() => {
+        if (selectedAgent === 'omp') {
+            const ompModel = remoteOmpModels.find((m) => m.key === currentModelKey);
+            return buildOmpEffortLevels(ompModel, remoteOmpDefaultThinking);
+        }
+        return getEffortLevelsForModel(selectedAgent, currentModelKey);
+    }, [selectedAgent, currentModelKey, remoteOmpModels, remoteOmpDefaultThinking]);
     const effectiveAgentDefaults = React.useMemo(() => (
         resolveAgentDefaultConfig(agentDefaultOverrides, selectedAgent)
     ), [agentDefaultOverrides, selectedAgent]);
@@ -846,6 +862,12 @@ function NewSessionScreen() {
 
     // Reset effort when model changes
     React.useEffect(() => {
+        if (selectedAgent === 'omp') {
+            const preferred = draft.effortLevel || 'default';
+            const idx = effortLevels.findIndex(e => e.key === preferred);
+            setEffortIndex(idx >= 0 ? idx : 0);
+            return;
+        }
         const defaultEffort = effectiveAgentDefaults.effortLevel;
         if (defaultEffort && effortLevels.length > 0) {
             const idx = effortLevels.findIndex(e => e.key === defaultEffort);
@@ -853,7 +875,7 @@ function NewSessionScreen() {
         } else {
             setEffortIndex(0);
         }
-    }, [effectiveAgentDefaults.effortLevel, currentModelKey, effortLevels]);
+    }, [selectedAgent, draft.effortLevel, effectiveAgentDefaults.effortLevel, currentModelKey, effortLevels]);
 
     // Auto collapse config once when user starts typing (mobile only)
     // On desktop (web / Mac Catalyst) the panel stays expanded
@@ -914,7 +936,12 @@ function NewSessionScreen() {
             case 'model':
                 return { title: 'Model', items: getModePickerItems(modelModes), selectedKey: currentModelKey, searchPlaceholder: 'search models...' };
             case 'effort':
-                return { title: 'Effort', items: getModePickerItems(effortLevels), selectedKey: currentEffort?.key ?? null, searchPlaceholder: 'search efforts...' };
+                return {
+                    title: selectedAgent === 'omp' ? 'Thinking' : 'Effort',
+                    items: getModePickerItems(effortLevels),
+                    selectedKey: currentEffort?.key ?? null,
+                    searchPlaceholder: selectedAgent === 'omp' ? 'search thinking levels...' : 'search efforts...',
+                };
             case 'permission':
                 return { title: 'Permissions', items: getModePickerItems(permissionModes), selectedKey: currentPermission?.key ?? null, searchPlaceholder: 'search permissions...' };
             default:
@@ -961,6 +988,9 @@ function NewSessionScreen() {
                 const next = effortLevels.findIndex((level) => level.key === key);
                 if (next >= 0) {
                     setEffortIndex(next);
+                    if (selectedAgent === 'omp') {
+                        draft.setEffortLevel(effortLevels[next]?.key ?? 'default');
+                    }
                 }
                 break;
             }
@@ -977,6 +1007,7 @@ function NewSessionScreen() {
     }, [
         activePicker,
         availableAgents,
+        draft.setEffortLevel,
         draft.setModelMode,
         draft.setPermissionMode,
         effortLevels,
@@ -1017,11 +1048,20 @@ function NewSessionScreen() {
                 spawnDirectory = worktreeKey;
             }
 
+            const selectedOmpModel = selectedAgent === 'omp' && currentModelKey !== 'default'
+                ? currentModelKey
+                : undefined;
+            const selectedOmpThinking = selectedAgent === 'omp' && currentEffort?.key && currentEffort.key !== 'default'
+                ? currentEffort.key
+                : undefined;
+
             const result = await machineSpawnNewSession({
                 machineId: selectedMachineId,
                 directory: spawnDirectory,
                 approvedNewDirectoryCreation,
                 agent: selectedAgent,
+                ompModel: selectedOmpModel,
+                ompThinkingLevel: selectedOmpThinking,
             });
 
             switch (result.type) {
@@ -1037,7 +1077,9 @@ function NewSessionScreen() {
                         ? null
                         : currentModelKey;
                     const currentEffortKey = currentEffort?.key ?? null;
-                    const effortOverride = currentEffortKey === effectiveAgentDefaults.effortLevel
+                    const effortOverride = currentEffortKey === null
+                        || currentEffortKey === 'default'
+                        || currentEffortKey === effectiveAgentDefaults.effortLevel
                         ? null
                         : currentEffortKey;
                     storage.getState().updateSessionPermissionMode(result.sessionId, permissionOverride);
@@ -1259,7 +1301,7 @@ function NewSessionScreen() {
                                     </>
                                 )}
 
-                                {showEffort && (
+                                {selectedAgent !== 'omp' && showEffort && (
                                     <>
                                         <Text style={[styles.configLabel, { color: theme.colors.textSecondary }]}>·</Text>
                                         <Pressable onPress={() => togglePicker('effort')} style={(p) => [styles.configInlineField, p.pressed && styles.configRowPressed]}>
@@ -1273,7 +1315,23 @@ function NewSessionScreen() {
                             </View>
                             {selectedAgent !== 'omp' && renderActivePickerPopover('agent')}
                             {renderActivePickerPopover('model')}
-                            {renderActivePickerPopover('effort')}
+                            {selectedAgent !== 'omp' && renderActivePickerPopover('effort')}
+
+                            {selectedAgent === 'omp' && showEffort && (
+                                <>
+                                    <Pressable
+                                        style={(p) => [styles.configRow, p.pressed && styles.configRowPressed]}
+                                        onPress={() => togglePicker('effort')}
+                                    >
+                                        <Ionicons name="bulb-outline" size={15} color={theme.colors.textSecondary} />
+                                        <Text style={[styles.configLabel, styles.configValueText]} numberOfLines={1}>
+                                            {currentEffort?.name}
+                                        </Text>
+                                        <Ionicons name="chevron-down" size={13} color={theme.colors.textSecondary} />
+                                    </Pressable>
+                                    {renderActivePickerPopover('effort')}
+                                </>
+                            )}
 
                             {showPermission && (
                                 <Pressable

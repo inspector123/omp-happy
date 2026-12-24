@@ -7,16 +7,17 @@ import { machineDisplayName } from '@/utils/machineUtils';
 export interface SessionListFilter {
     /** Case-insensitive substring match against session name, path, subtitle and machine name. */
     search: string;
-    /** Machine id to restrict the list to, or null for all machines. */
+    /** Machine id to restrict the archived list to, or null for all machines. */
     machineId: string | null;
 }
 
 /**
- * Drops sessions that do not match the search text and machine filter.
- * Headers are kept only when a session under them survives, and the active
- * group is dropped when none of its sessions survive.
+ * Drops archived sessions that do not match the search text and machine
+ * filter. The search row sits below the active sessions group and filters
+ * only the archived list under it, so the active group passes through
+ * unchanged. Date headers are kept only when a session under them survives.
  */
-function filterSessionListViewData(
+export function filterSessionListViewData(
     data: SessionListViewItem[] | null,
     filter: SessionListFilter,
     machineNames: Readonly<Record<string, string>>,
@@ -52,18 +53,6 @@ function filterSessionListViewData(
     let pendingHeader: SessionListViewItem | null = null;
 
     for (const item of data) {
-        if (item.type === 'active-sessions') {
-            const visibleSessions = item.sessions.filter(matches);
-            if (visibleSessions.length > 0) {
-                result.push(
-                    visibleSessions.length === item.sessions.length
-                        ? item
-                        : { ...item, sessions: visibleSessions },
-                );
-            }
-            continue;
-        }
-
         if (item.type === 'header') {
             pendingHeader = item;
             continue;

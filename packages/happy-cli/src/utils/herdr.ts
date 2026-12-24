@@ -67,15 +67,12 @@ function sleep(ms: number): Promise<void> {
 }
 
 /**
- * Directory holding herdr's config and sockets. Honors HERDR_CONFIG_PATH
- * (a config file path) the same way the herdr CLI does.
+ * Directory holding herdr's sockets and logs: `$XDG_CONFIG_HOME/herdr`,
+ * else `~/.config/herdr`. HERDR_CONFIG_PATH moves only config.toml, not
+ * the sockets (herdr 0.8.0).
  */
 export function getHerdrConfigDir(): string {
-    const configPath = process.env.HERDR_CONFIG_PATH;
-    if (configPath) {
-        return path.dirname(configPath);
-    }
-    return path.join(os.homedir(), '.config', 'herdr');
+    return path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'herdr');
 }
 
 export function getHerdrSocketPath(): string {
@@ -87,6 +84,42 @@ export function isHerdrAvailable(): Promise<boolean> {
     return new Promise((resolve) => {
         execFile(HERDR_BIN, ['--version'], (error) => resolve(!error));
     });
+}
+
+/**
+ * True when this user already runs a `herdr server` process that serves OUR
+ * config dir. A server for a different XDG_CONFIG_HOME (for example an
+ * isolated test server) neither owns our socket path nor blocks a new one.
+ */
+function isHerdrServerProcessRunning(): Promise<boolean> {
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    execFile('pgrep', ['-u', String(os.userInfo().uid), '-f', '(^|/)herdr server$'], (error, stdout) => {
+        resolve(matchesOurConfigDir(error ? '' : stdout));
+    });
+    return promise;
+}
+
+/** True when any listed `herdr server` PID serves our config dir. */
+async function matchesOurConfigDir(stdout: string): Promise<boolean> {
+    const pids = stdout.trim().split('\n').filter(Boolean);
+    if (pids.length === 0) return false;
+    const ourDir = getHerdrConfigDir();
+    for (const pid of pids) {
+        try {
+            const environ = await fs.promises.readFile(`/proc/${pid.trim()}/environ`, 'utf8');
+            const serverDir = environ
+                .split('\0')
+                .find((entry) => entry.startsWith('XDG_CONFIG_HOME='))
+                ?.slice('XDG_CONFIG_HOME='.length);
+            if (path.join(serverDir || path.join(os.homedir(), '.config'), 'herdr') === ourDir) {
+                return true;
+            }
+        } catch {
+            // Process vanished or environ unreadable - assume it could be ours.
+            return true;
+        }
+    }
+    return false;
 }
 
 /**
@@ -140,23 +173,39 @@ export function herdrRequest(method: string, params: Record<string, unknown>, ti
     });
 }
 
-async function pingHerdr(): Promise<boolean> {
+/**
+ * 'down' only when nothing listens on the socket path. A server that accepts
+ * the connection but never answers (for example one out of file descriptors)
+ * is 'unresponsive': starting a second server would take over the socket path
+ * from the live one.
+ */
+async function pingHerdr(): Promise<'up' | 'down' | 'unresponsive'> {
     try {
         await herdrRequest('ping', {}, PING_TIMEOUT_MS);
-        return true;
-    } catch {
-        return false;
+        return 'up';
+    } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        return code === 'ENOENT' || code === 'ECONNREFUSED' ? 'down' : 'unresponsive';
     }
 }
 
 /**
  * Ensure the herdr server is running. Control commands do NOT auto-start
- * the server, so when the socket is not accepting we launch a headless
+ * the server, so when nothing listens on the socket we launch a headless
  * server detached from the daemon and wait for it to come up.
  */
 export async function ensureHerdrServerRunning(): Promise<void> {
-    if (await pingHerdr()) {
+    const state = await pingHerdr();
+    if (state === 'up') {
         return;
+    }
+    if (state === 'unresponsive') {
+        throw new Error(`herdr server at ${getHerdrSocketPath()} accepts connections but does not answer`);
+    }
+    // A second server would restore every saved workspace and take over the
+    // socket path from the running one.
+    if (await isHerdrServerProcessRunning()) {
+        throw new Error(`a herdr server is running but nothing listens on ${getHerdrSocketPath()}`);
     }
 
     logger.debug('[HERDR] Server not running, starting headless server');
@@ -169,7 +218,7 @@ export async function ensureHerdrServerRunning(): Promise<void> {
 
     const deadline = Date.now() + SERVER_START_TIMEOUT_MS;
     while (Date.now() < deadline) {
-        if (await pingHerdr()) {
+        if (await pingHerdr() === 'up') {
             logger.debug('[HERDR] Server is up');
             return;
         }
@@ -332,4 +381,21 @@ export async function renameHerdrWorkspaceForPane(paneId: string, label: string)
         workspace_id: workspaceId,
         label: cleanLabel,
     });
+}
+
+/**
+ * Close the herdr workspace hosting a pane. The daemon calls this when a
+ * session's process exits: herdr restores every saved workspace on server
+ * start and re-runs the pane command, which would bring the dead session
+ * back as a fresh process. Best-effort: failures are logged and ignored.
+ */
+export async function closeHerdrWorkspaceForPane(paneId: string): Promise<void> {
+    const workspaceId = paneId.split(':')[0];
+    if (!workspaceId) return;
+    try {
+        await herdrRequest('workspace.close', { workspace_id: workspaceId });
+        logger.debug(`[HERDR] Closed workspace for pane ${paneId}`);
+    } catch (error) {
+        logger.debug(`[HERDR] Failed to close workspace for pane ${paneId}: ${error instanceof Error ? error.message : String(error)}`);
+    }
 }

@@ -7,7 +7,7 @@ export async function writeAttachmentFile(_ref: string, bytes: Uint8Array, _name
     return URL.createObjectURL(new Blob([bytes as BlobPart], { type: mimeType }));
 }
 
-export async function saveAttachmentFile(uri: string, name: string, _mimeType: string): Promise<void> {
+export async function saveAttachmentFile(uri: string, name: string, _mimeType: string): Promise<string | null> {
     const anchor = document.createElement('a');
     anchor.href = uri;
     anchor.download = name;
@@ -15,4 +15,5 @@ export async function saveAttachmentFile(uri: string, name: string, _mimeType: s
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
+    return null;
 }

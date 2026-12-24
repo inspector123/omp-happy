@@ -1,9 +1,13 @@
 /**
  * Native (iOS/Android) impl: decrypted attachments become real files in the
- * app cache so expo-video can stream them and the share sheet can hand them
- * to Photos, Files, Drive, or another app. Web counterpart: attachmentFile.web.ts.
+ * app cache so expo-video can stream them. Save on Android writes the file to
+ * the device: images and videos to DCIM (gallery), audio to Music, anything
+ * else to a folder the user picks once. iOS keeps the share sheet, which is
+ * where Save to Photos/Files lives. Web counterpart: attachmentFile.web.ts.
  */
+import { Platform } from 'react-native';
 import { Directory, File, Paths } from 'expo-file-system';
+import * as MediaLibrary from 'expo-media-library';
 import * as Sharing from 'expo-sharing';
 
 /**
@@ -21,10 +25,45 @@ export async function writeAttachmentFile(ref: string, bytes: Uint8Array, name: 
     return file.uri;
 }
 
-/** Open the system share sheet, which offers Save to Photos/Files on both platforms. */
-export async function saveAttachmentFile(uri: string, name: string, mimeType: string): Promise<void> {
+// Remembers the folder picked for non-media downloads; the picker takes a
+// persistable grant, so the same folder keeps working across app restarts.
+const downloadFolderRecord = new File(Paths.document, 'download-folder-uri.txt');
+
+async function pickDownloadFolder(): Promise<Directory> {
+    const directory = await Directory.pickDirectoryAsync();
+    downloadFolderRecord.write(directory.uri);
+    return directory;
+}
+
+async function writeToDownloadFolder(source: File, name: string, mimeType: string): Promise<string> {
+    const bytes = await source.bytes();
+    const saved = downloadFolderRecord.exists ? downloadFolderRecord.textSync().trim() : '';
+    let directory = saved ? new Directory(saved) : await pickDownloadFolder();
+    try {
+        directory.createFile(name, mimeType).write(bytes);
+    } catch {
+        // Grant revoked or folder deleted: ask once more.
+        directory = await pickDownloadFolder();
+        directory.createFile(name, mimeType).write(bytes);
+    }
+    return decodeURIComponent(directory.uri.split('%3A').pop() ?? 'the chosen folder');
+}
+
+/**
+ * Save the decrypted file onto the device. Returns where it went, for a
+ * confirmation message, or null when the platform UI already confirms it.
+ */
+export async function saveAttachmentFile(uri: string, name: string, mimeType: string): Promise<string | null> {
+    if (Platform.OS === 'android') {
+        if (/^(image|video|audio)\//.test(mimeType)) {
+            await MediaLibrary.createAssetAsync(uri);
+            return mimeType.startsWith('audio/') ? 'Music' : 'your gallery (DCIM)';
+        }
+        return writeToDownloadFolder(new File(uri), name, mimeType);
+    }
     if (!(await Sharing.isAvailableAsync())) {
         throw new Error('Sharing is not available on this device');
     }
     await Sharing.shareAsync(uri, { mimeType, dialogTitle: name });
+    return null;
 }

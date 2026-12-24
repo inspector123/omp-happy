@@ -6,7 +6,7 @@ import type { SpawnSessionOptions } from '@/modules/common/registerCommonHandler
  * source stays untouched, while resuming would continue it in place.
  */
 export function buildOmpSessionArgs(
-    options: Pick<SpawnSessionOptions, 'resumeOmpSessionId' | 'forkOmpSessionId' | 'ompModel'>,
+    options: Pick<SpawnSessionOptions, 'resumeOmpSessionId' | 'forkOmpSessionId' | 'ompModel' | 'ompThinkingLevel'>,
 ): string[] {
     const args: string[] = [];
     if (options.forkOmpSessionId) {
@@ -16,6 +16,9 @@ export function buildOmpSessionArgs(
     }
     if (options.ompModel) {
         args.push('--model', options.ompModel);
+    }
+    if (options.ompThinkingLevel) {
+        args.push('--thinking', options.ompThinkingLevel);
     }
     return args;
 }

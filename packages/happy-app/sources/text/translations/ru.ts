@@ -929,6 +929,8 @@ export const ru: TranslationStructure = {
         codeCopied: 'Код скопирован',
         copyFailed: 'Ошибка копирования',
         mermaidRenderFailed: 'Не удалось отобразить диаграмму mermaid',
+        mermaidExpand: 'Открыть диаграмму',
+        mermaidClose: 'Закрыть диаграмму',
     },
 
     artifacts: {

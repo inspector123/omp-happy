@@ -114,7 +114,7 @@ export function getHardcodedPermissionModes(flavor: AgentFlavor, translate: Tran
     if (flavor === 'gemini') {
         return getGeminiPermissionModes(translate);
     }
-    if (flavor === 'openclaw' || flavor === 'omp') {
+    if (flavor === 'openclaw' || flavor === 'omp' || flavor === 'antigravity') {
         return getOpenClawPermissionModes(translate);
     }
     return getClaudePermissionModes(translate);
@@ -133,9 +133,10 @@ export function getHardcodedModelModes(flavor: AgentFlavor, _translate: Translat
     if (flavor === 'gemini') {
         return getGeminiModelModes();
     }
-    if (flavor === 'openclaw' || flavor === 'omp') {
+    if (flavor === 'openclaw' || flavor === 'omp' || flavor === 'antigravity') {
         // omp's models are dynamic (from the session's configOptions); before a
         // session exists, offer only "default model" instead of Claude's list.
+        // Antigravity's model is chosen on its own page, so it has only "default model".
         return getOpenClawModelModes();
     }
     return getClaudeModelModes();

@@ -23,6 +23,8 @@ const flavorIcons = {
     codex: require('@/assets/images/icon-gpt.png'),
     gemini: require('@/assets/images/icon-gemini.png'),
     openclaw: require('@/assets/images/icon-openclaw.png'),
+    // Antigravity runs Gemini models; the app has no separate Antigravity icon.
+    antigravity: require('@/assets/images/icon-gemini.png'),
 };
 
 const styles = StyleSheet.create((theme) => ({

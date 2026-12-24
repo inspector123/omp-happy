@@ -1,0 +1,29 @@
+# Repo source of ~/.config/systemd/user/omp-happy-antigravity.service; scripts/omp-happy-antigravity/install.sh symlinks it.
+# Mirrors the Antigravity conversation "cja" into one Happy chat by driving
+# antigravity.google.com in a background tab of the Roxy "Gmail" browser profile
+# (signed in to the Antigravity account). No Antigravity API or ACP is used.
+[Unit]
+Description=omp-happy Antigravity web bridge (conversation cja)
+After=omp-happy-daemon.service
+
+[Service]
+Type=simple
+Environment=HOME=%h
+Environment=HAPPY_HOME_DIR=%h/.omp-happy
+Environment=HAPPY_SERVER_URL=http://192.168.0.215:40004
+Environment=DISPLAY=:0
+Environment=XAUTHORITY=/run/user/1000/gdm/Xauthority
+Environment=PATH=%h/.local/bin:%h/.local/share/pi-node/node-v22.22.3-linux-x64/bin:/usr/local/bin:/usr/bin:/bin
+WorkingDirectory=%h
+ExecStart=%h/.local/share/pi-node/node-v22.22.3-linux-x64/bin/node --no-warnings --no-deprecation %h/projects/omp-happy/packages/happy-cli/dist/index.mjs antigravity \
+    --conversation cja \
+    --instance amd-hollow-orbit \
+    --cdp-port-file %h/.roxy-cdp-port-gmail \
+    --ensure-browser "ROXY_PROFILE_ID=bad3710dd560eb2d6b3ae7180beed3e3 %h/.local/bin/roxy-ensure" \
+    --started-by terminal
+# Archiving the chat in the app stops the bridge with exit code 0, which is not restarted.
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

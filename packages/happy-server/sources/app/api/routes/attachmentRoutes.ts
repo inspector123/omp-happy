@@ -18,7 +18,7 @@ import { s3client, s3bucket, isLocalStorage, getLocalFilesDir, putLocalFile } fr
 
 // Agent-presented videos need more headroom than chat photos. The CLI mirrors
 // this cap as ATTACHMENT_MAX_ENCRYPTED_BYTES in happy-cli/src/api/apiSession.ts.
-const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50MB
+const MAX_FILE_SIZE = 200 * 1024 * 1024; // 200MB
 const PRESIGNED_TTL_SECONDS = 15 * 60; // 15 minutes (design spec)
 
 // Per-user, per-process token bucket for request-upload. Best-effort flood
@@ -105,7 +105,7 @@ export function attachmentRoutes(app: Fastify) {
         }
 
         if (size > MAX_FILE_SIZE) {
-            return reply.code(413).send({ error: 'File too large (max 50MB)' });
+            return reply.code(413).send({ error: 'File too large (max 200MB)' });
         }
 
         // Always .enc — encrypted opaque blobs, never trust client filename for path.
@@ -181,7 +181,7 @@ export function attachmentRoutes(app: Fastify) {
 
         const body = request.body as Buffer;
         if (body.length > MAX_FILE_SIZE) {
-            return reply.code(413).send({ error: 'File too large (max 50MB)' });
+            return reply.code(413).send({ error: 'File too large (max 200MB)' });
         }
 
         const ref = `sessions/${sessionId}/attachments/${attachmentFile}`;

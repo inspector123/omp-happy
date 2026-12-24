@@ -913,6 +913,8 @@ export const ca: TranslationStructure = {
         codeCopied: 'Codi copiat',
         copyFailed: 'Error al copiar',
         mermaidRenderFailed: 'Error al renderitzar el diagrama mermaid',
+        mermaidExpand: 'Obre el diagrama',
+        mermaidClose: 'Tanca el diagrama',
     },
 
     artifacts: {

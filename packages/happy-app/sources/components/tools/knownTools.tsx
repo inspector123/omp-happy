@@ -670,6 +670,22 @@ export const knownTools = {
         }).partial().passthrough(),
         result: z.object({}).partial().passthrough()
     },
+    // One step of an Antigravity agent turn ("Ran …", "Analyzed …", "Created …"),
+    // mirrored from the antigravity.google.com page by `happy antigravity`.
+    'AntigravityStep': {
+        title: (opts: { metadata: Metadata | null, tool: ToolCall }) => {
+            const input = opts.tool.input as { verb?: unknown; title?: unknown } | undefined;
+            const verb = typeof input?.verb === 'string' ? input.verb : '';
+            const title = typeof input?.title === 'string' ? input.title : '';
+            return `${verb} ${title}`.trim() || 'Step';
+        },
+        icon: (size: number, color: string) => <Octicons name="zap" size={size} color={color} />,
+        minimal: true,
+        input: z.object({
+            verb: z.string(),
+            title: z.string(),
+        }).partial().passthrough(),
+    },
     // Gemini internal tools - should be hidden (minimal)
     'search': {
         title: t('tools.names.search'),

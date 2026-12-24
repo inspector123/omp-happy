@@ -3,7 +3,7 @@ import { basename, extname } from 'node:path';
 
 import { ATTACHMENT_MAX_PLAINTEXT_BYTES } from '@/api/apiSession';
 
-export type PresentedMediaKind = 'image' | 'video';
+export type PresentedMediaKind = 'image' | 'video' | 'audio' | 'file';
 
 export type PresentedMedia = {
   path: string;
@@ -24,8 +24,9 @@ export type PresentMediaResult = {
   errors: PresentMediaFailure[];
 };
 
-// Formats the companion app can render: expo-image decodes these images on
-// iOS, Android, and web, and expo-video plays these containers natively.
+// Formats the companion app renders inline: expo-image decodes these images,
+// expo-video plays these video containers and expo-audio these audio files.
+// Any other file is presented as a download card.
 const MEDIA_TYPES: Record<string, { mimeType: string; kind: PresentedMediaKind }> = {
   '.png': { mimeType: 'image/png', kind: 'image' },
   '.jpg': { mimeType: 'image/jpeg', kind: 'image' },
@@ -37,6 +38,18 @@ const MEDIA_TYPES: Record<string, { mimeType: string; kind: PresentedMediaKind }
   '.m4v': { mimeType: 'video/mp4', kind: 'video' },
   '.mov': { mimeType: 'video/quicktime', kind: 'video' },
   '.webm': { mimeType: 'video/webm', kind: 'video' },
+  '.mp3': { mimeType: 'audio/mpeg', kind: 'audio' },
+  '.m4a': { mimeType: 'audio/mp4', kind: 'audio' },
+  '.aac': { mimeType: 'audio/aac', kind: 'audio' },
+  '.wav': { mimeType: 'audio/wav', kind: 'audio' },
+  '.ogg': { mimeType: 'audio/ogg', kind: 'audio' },
+  '.opus': { mimeType: 'audio/ogg', kind: 'audio' },
+  '.flac': { mimeType: 'audio/flac', kind: 'audio' },
+  '.pdf': { mimeType: 'application/pdf', kind: 'file' },
+  '.zip': { mimeType: 'application/zip', kind: 'file' },
+  '.txt': { mimeType: 'text/plain', kind: 'file' },
+  '.csv': { mimeType: 'text/csv', kind: 'file' },
+  '.json': { mimeType: 'application/json', kind: 'file' },
 };
 
 /**
@@ -50,14 +63,7 @@ export async function presentMediaFiles(
   const media: PresentedMedia[] = [];
   const errors: PresentMediaFailure[] = [];
   for (const path of paths) {
-    const type = MEDIA_TYPES[extname(path).toLowerCase()];
-    if (!type) {
-      errors.push({
-        path,
-        error: `Unsupported file type "${extname(path) || '(none)'}". Supported: ${Object.keys(MEDIA_TYPES).join(' ')}`,
-      });
-      continue;
-    }
+    const type = MEDIA_TYPES[extname(path).toLowerCase()] ?? { mimeType: 'application/octet-stream', kind: 'file' as const };
     try {
       const info = await stat(path);
       if (!info.isFile()) {

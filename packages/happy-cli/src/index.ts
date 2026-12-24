@@ -38,6 +38,7 @@ import { handleCodexCommand } from './commands/codexCommand'
 import { runOmp } from '@/omp/runOmp'
 import { runOmpRpc } from '@/ompRpc/runOmpRpc'
 import { runAcp, resolveAcpAgentConfig } from '@/agent/acp'
+import { runAntigravity } from '@/antigravity/runAntigravity'
 
 
 (async () => {
@@ -649,6 +650,54 @@ Examples:
       process.exit(1)
     }
     return;
+  } else if (subcommand === 'antigravity') {
+    try {
+      let startedBy: 'daemon' | 'terminal' | undefined = undefined;
+      let verbose = false;
+      let conversation: string | undefined;
+      let preferredInstance: string | undefined;
+      let cdpPortFile: string | undefined;
+      let ensureBrowserCommand: string | undefined;
+      for (let i = 1; i < args.length; i++) {
+        if (args[i] === '--started-by') {
+          startedBy = args[++i] as 'daemon' | 'terminal';
+        } else if (args[i] === '--verbose') {
+          verbose = true;
+        } else if (args[i] === '--conversation') {
+          conversation = args[++i];
+        } else if (args[i] === '--instance') {
+          preferredInstance = args[++i];
+        } else if (args[i] === '--cdp-port-file') {
+          cdpPortFile = args[++i];
+        } else if (args[i] === '--ensure-browser') {
+          ensureBrowserCommand = args[++i];
+        }
+      }
+      if (!conversation || !cdpPortFile) {
+        throw new Error('Usage: happy antigravity --conversation <title> --cdp-port-file <file> [--instance <name>] [--ensure-browser <command>]');
+      }
+
+      const { credentials } = await authAndSetupMachineIfNeeded();
+      await ensureDaemonRunning()
+
+      await runAntigravity({
+        credentials,
+        startedBy,
+        verbose,
+        conversation,
+        preferredInstance,
+        cdpPortFile,
+        ensureBrowserCommand,
+      });
+      process.exit(0)
+    } catch (error) {
+      console.error(chalk.red('Error:'), error instanceof Error ? error.message : 'Unknown error')
+      if (process.env.DEBUG) {
+        console.error(error)
+      }
+      process.exit(1)
+    }
+    return;
   } else if (subcommand === 'logout') {
     // Keep for backward compatibility - redirect to auth logout
     console.log(chalk.yellow('Note: "happy logout" is deprecated. Use "happy auth logout" instead.\n'));
@@ -892,6 +941,8 @@ ${chalk.bold('Usage:')}
   happy omp               Start literal OMP with Happy sync
   happy omp-rpc           Prototype OMP wrapper via RPC event stream
   happy acp               Start a generic ACP-compatible agent
+  happy antigravity       Mirror an Antigravity web conversation into a Happy chat
+                            (drives antigravity.google.com in a browser tab over CDP)
   happy connect           Connect AI vendor API keys
   happy sandbox           Configure and manage OS-level sandboxing
   happy notify            Send push notification

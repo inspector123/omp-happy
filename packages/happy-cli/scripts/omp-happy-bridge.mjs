@@ -1,15 +1,23 @@
+import { existsSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { homedir } from 'node:os';
-import { isAbsolute, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
+
+let BunSqliteDatabase = null;
+try {
+  ({ Database: BunSqliteDatabase } = await import('bun:sqlite'));
+} catch {
+  // Outside Bun (e.g. unit tests running under Node), MRU lookup falls back to [].
+}
 
 const SOCKET_ENV = 'OMP_HAPPY_BRIDGE_SOCKET';
 const CONTROL_MODE_ENV = 'OMP_HAPPY_CONTROL_MODE';
 const LOCAL_ASK_TOOL = 'ask';
 const REMOTE_ASK_TOOL = 'happy_ask';
 const PRESENT_MEDIA_TOOL = 'present_media';
-// Covers encrypting and uploading a 50 MB video over a slow uplink; a wrapper
+// Covers encrypting and uploading a 200 MB file over a slow uplink; a wrapper
 // that never answers (older build, crashed) must not hang the agent forever.
-const PRESENT_MEDIA_TIMEOUT_MS = 5 * 60_000;
+const PRESENT_MEDIA_TIMEOUT_MS = 15 * 60_000;
 const PROTOCOL_VERSION = 1;
 const USAGE_PUBLISH_INTERVAL_MS = 500;
 const OMP_MIN_TOKEN_RATE_DURATION_MS = 100;
@@ -247,18 +255,61 @@ export function createUsageTelemetry() {
   };
 }
 
+const DATE_SUFFIX_RE = /-(\d{8})$/;
+const LATEST_SUFFIX_RE = /-latest$/;
+
+function extractVersionNumber(id) {
+  const dotMatch = id.match(/(?:^|[-_])(\d+\.\d+)/);
+  if (dotMatch) return Number.parseFloat(dotMatch[1]);
+  const dashMatch = id.match(/(?:^|[-_])(\d{1,2})-(\d{1,2})(?=-|$)/);
+  if (dashMatch) return Number.parseFloat(`${dashMatch[1]}.${dashMatch[2]}`);
+  const singleMatch = id.match(/(?:^|[-_])(\d+)/);
+  if (singleMatch) return Number.parseFloat(singleMatch[1]);
+  return 0;
+}
+
+function readLocalOmpMruOrder() {
+  if (!BunSqliteDatabase) return [];
+  const agentDir = process.env.PI_CODING_AGENT_DIR?.trim() || join(homedir(), '.omp', 'agent');
+  const dbPath = join(agentDir, 'agent.db');
+  if (!existsSync(dbPath)) return [];
+  try {
+    const db = new BunSqliteDatabase(dbPath, { readonly: true });
+    try {
+      const rows = db.query('SELECT model_key FROM model_usage ORDER BY last_used_at DESC').all();
+      return rows
+        .map((row) => (typeof row?.model_key === 'string' ? row.model_key.trim() : ''))
+        .filter((key) => key.length > 0);
+    } finally {
+      db.close();
+    }
+  } catch {
+    return [];
+  }
+}
+
 export function getModelSnapshot(ctx) {
   const modelFacade = ctx?.models;
   if (!modelFacade || typeof modelFacade.list !== 'function') {
     return { models: [], currentModel: undefined };
   }
   const available = modelFacade.list();
-  const models = Array.isArray(available)
+  const current = typeof modelFacade.current === 'function' ? modelFacade.current() : undefined;
+  const currentModel = current
+    && typeof current.id === 'string'
+    && typeof current.provider === 'string'
+    ? `${current.provider}/${current.id}`
+    : undefined;
+  const mruOrder = readLocalOmpMruOrder();
+  const mruIndex = new Map(mruOrder.map((key, index) => [key, index]));
+  const rawModels = Array.isArray(available)
     ? available.flatMap((model) => {
         if (!model || typeof model !== 'object' || typeof model.id !== 'string' || typeof model.provider !== 'string') {
           return [];
         }
         return [{
+          provider: model.provider,
+          id: model.id,
           code: `${model.provider}/${model.id}`,
           value: typeof model.name === 'string' && model.name.length > 0 ? model.name : model.id,
           ...(typeof model.description === 'string' && model.description.length > 0
@@ -267,12 +318,39 @@ export function getModelSnapshot(ctx) {
         }];
       })
     : [];
-  const current = typeof modelFacade.current === 'function' ? modelFacade.current() : undefined;
-  const currentModel = current
-    && typeof current.id === 'string'
-    && typeof current.provider === 'string'
-    ? `${current.provider}/${current.id}`
-    : undefined;
+  rawModels.sort((a, b) => {
+    const aCurrent = a.code === currentModel ? 0 : 1;
+    const bCurrent = b.code === currentModel ? 0 : 1;
+    if (aCurrent !== bCurrent) return aCurrent - bCurrent;
+
+    const aMru = mruIndex.get(a.code) ?? Number.MAX_SAFE_INTEGER;
+    const bMru = mruIndex.get(b.code) ?? Number.MAX_SAFE_INTEGER;
+    if (aMru !== bMru) return aMru - bMru;
+
+    const providerCmp = a.provider.localeCompare(b.provider);
+    if (providerCmp !== 0) return providerCmp;
+
+    const aVer = extractVersionNumber(a.id);
+    const bVer = extractVersionNumber(b.id);
+    if (aVer !== bVer) return bVer - aVer;
+
+    const aIsLatest = LATEST_SUFFIX_RE.test(a.id);
+    const bIsLatest = LATEST_SUFFIX_RE.test(b.id);
+    const aDate = a.id.match(DATE_SUFFIX_RE)?.[1] ?? '';
+    const bDate = b.id.match(DATE_SUFFIX_RE)?.[1] ?? '';
+    const aHasRecency = aIsLatest || aDate !== '';
+    const bHasRecency = bIsLatest || bDate !== '';
+    if (aHasRecency !== bHasRecency) return aHasRecency ? -1 : 1;
+    if (!aHasRecency) return a.id.localeCompare(b.id);
+    if (aIsLatest !== bIsLatest) return aIsLatest ? -1 : 1;
+    if (aDate && bDate) return bDate.localeCompare(aDate);
+    return a.id.localeCompare(b.id);
+  });
+  const models = rawModels.map(({ code, value, description }) => ({
+    code,
+    value,
+    ...(description ? { description } : {}),
+  }));
   return { models, currentModel };
 }
 
@@ -293,6 +371,7 @@ export function resolveRequestedModel(modelFacade, spec) {
 }
 
 const THINKING_LABELS = {
+  auto: 'Auto',
   off: 'Off',
   minimal: 'Minimal',
   low: 'Low',
@@ -306,7 +385,7 @@ export function getThinkingSnapshot(pi, ctx) {
   const currentModel = typeof ctx?.models?.current === 'function' ? ctx.models.current() : undefined;
   const efforts = Array.isArray(currentModel?.thinking?.efforts) ? currentModel.thinking.efforts : [];
   const thoughtLevels = efforts.length > 0
-    ? ['off', ...efforts].flatMap((code) => (
+    ? ['auto', 'off', ...efforts].flatMap((code) => (
         typeof code === 'string' && THINKING_LABELS[code]
           ? [{ code, value: THINKING_LABELS[code] }]
           : []
@@ -634,13 +713,13 @@ export default function happyBridgeExtension(pi) {
       name: PRESENT_MEDIA_TOOL,
       label: 'Present media',
       description: [
-        'Show image or video files to the user in the Happy app, where they can view, play, and download them.',
-        'Use this whenever the user should see a screenshot, chart, photo, generated image, or video; reading an image file does not display it to the user.',
-        'Supported: .png .jpg .jpeg .gif .webp .bmp .mp4 .m4v .mov .webm, up to 50 MB each. If a video is larger, re-encode a smaller copy first (for example ffmpeg -i in.mp4 -vf scale=-2:720 -c:v libx264 -crf 28 -preset fast -c:a aac -b:a 96k out.mp4) and present that.',
+        'Show or send files to the user in the Happy app, where they can view, play, and download them.',
+        'Use this whenever the user should see a screenshot, chart, photo, generated image, or video, hear an audio file, or receive any file; reading a file does not display it to the user.',
+        'Images (.png .jpg .jpeg .gif .webp .bmp) and videos (.mp4 .m4v .mov .webm) show inline; audio (.mp3 .m4a .aac .wav .ogg .opus .flac) gets a play button; any other file shows as a download card. Up to 200 MB each. If a video is larger, re-encode a smaller copy first (for example ffmpeg -i in.mp4 -vf scale=-2:720 -c:v libx264 -crf 28 -preset fast -c:a aac -b:a 96k out.mp4) and present that.',
       ].join(' '),
       parameters: z.object({
         paths: z.array(z.string().min(1)).min(1).max(10)
-          .describe('Image or video file paths, absolute or relative to the working directory.'),
+          .describe('File paths, absolute or relative to the working directory.'),
       }),
       async execute(toolCallId, params, signal) {
         const cwd = latestContext?.cwd ?? process.cwd();

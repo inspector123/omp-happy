@@ -4,7 +4,9 @@ import {
     collectOmpModels,
     normalizeOmpDefaultModel,
     normalizeOmpModelCatalog,
+    normalizeOmpModelRoles,
     resetOmpModelsCacheForTests,
+    sortOmpModelCatalog,
 } from './ompModels';
 
 const CATALOG = [
@@ -58,6 +60,57 @@ describe('OMP model catalog parsing', () => {
             .toBe('openai-codex/gpt-5.6-sol:high');
         expect(normalizeOmpDefaultModel({ value: {} })).toBeNull();
     });
+
+    it('normalizes modelRoles and strips thinking effort suffixes', () => {
+        expect(normalizeOmpModelRoles({
+            value: {
+                default: 'zlocal-vllm/muse-glimmer-1.5-30b-w4a16',
+                slow: 'anthropic/claude-opus-5-5:high',
+                ollama: 'ollama/qwen3.5:9b',
+            },
+        })).toEqual({
+            default: 'zlocal-vllm/muse-glimmer-1.5-30b-w4a16',
+            slow: 'anthropic/claude-opus-5-5',
+            ollama: 'ollama/qwen3.5:9b',
+        });
+    });
+
+    it('sorts models by configured roles, then MRU, then version descending and recency', () => {
+        const models = normalizeOmpModelCatalog({
+            models: [
+                { selector: 'anthropic/claude-fable-5', name: 'Claude Fable 5' },
+                { selector: 'anthropic/claude-haiku-4-5', name: 'Claude Haiku 4.5' },
+                { selector: 'anthropic/claude-haiku-4-5-20251001', name: 'Claude Haiku 4.5' },
+                { selector: 'anthropic/claude-opus-5-5', name: 'Claude Opus 5.5' },
+                { selector: 'anthropic/claude-opus-5-6', name: 'Claude Opus 5.6' },
+                { selector: 'anthropic/claude-sonnet-5-6', name: 'Claude Sonnet 5.6' },
+                { selector: 'zlocal/muse-glimmer-1.5-30b-fitq', name: 'Muse FITQ' },
+                { selector: 'zlocal-vllm/muse-glimmer-1.5-30b-w4a16', name: 'Muse W4A16' },
+            ],
+        });
+
+        const sorted = sortOmpModelCatalog(models, {
+            roles: {
+                default: 'zlocal-vllm/muse-glimmer-1.5-30b-w4a16',
+                slow: 'anthropic/claude-opus-5-5',
+            },
+            mruOrder: [
+                'zlocal/muse-glimmer-1.5-30b-fitq',
+                'zlocal-vllm/muse-glimmer-1.5-30b-w4a16',
+            ],
+        });
+
+        expect(sorted.map((model) => model.key)).toEqual([
+            'zlocal-vllm/muse-glimmer-1.5-30b-w4a16',
+            'anthropic/claude-opus-5-5',
+            'zlocal/muse-glimmer-1.5-30b-fitq',
+            'anthropic/claude-opus-5-6',
+            'anthropic/claude-sonnet-5-6',
+            'anthropic/claude-fable-5',
+            'anthropic/claude-haiku-4-5-20251001',
+            'anthropic/claude-haiku-4-5',
+        ]);
+    });
 });
 
 describe('OMP model snapshot cache', () => {
@@ -71,6 +124,27 @@ describe('OMP model snapshot cache', () => {
         const second = await collectOmpModels({ runOmpJson, now: Date.now() + 10_000 });
         expect(second.models).toEqual(first.models);
         expect(runOmpJson.mock.calls.filter((call) => call[0][0] === 'models')).toHaveLength(1);
+    });
+
+    it('invalidates the cache immediately when the OMP config stamp changes', async () => {
+        let stamp = 'stamp-1';
+        const firstRunner = fakeRunner({ models: [{ selector: 'a/one', name: 'One' }] });
+        const first = await collectOmpModels({
+            runOmpJson: firstRunner,
+            readConfigStamp: () => stamp,
+            now: 1_000,
+        });
+        expect(first.models.map((model) => model.key)).toEqual(['a/one']);
+
+        stamp = 'stamp-2';
+        const secondRunner = fakeRunner({ models: [{ selector: 'b/two', name: 'Two' }] });
+        const second = await collectOmpModels({
+            runOmpJson: secondRunner,
+            readConfigStamp: () => stamp,
+            now: 2_000,
+        });
+        expect(second.models.map((model) => model.key)).toEqual(['b/two']);
+        expect(secondRunner.mock.calls.filter((call) => call[0][0] === 'models')).toHaveLength(1);
     });
 
     it('starts a refresh after the snapshot TTL expires', async () => {
