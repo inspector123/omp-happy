@@ -2409,4 +2409,77 @@ describe('runOmp', () => {
     await vi.advanceTimersByTimeAsync(200);
     await runPromise;
   });
+
+  it('resolves the app password card when its bash call ends unanswered', async () => {
+    vi.useFakeTimers();
+    const runPromise = runOmp({ credentials, startedBy: 'daemon' });
+    await settleMicrotasks();
+    mocks.emitBridgeFrame({ type: 'ready', protocolVersion: 1, sessionId: 'omp-sudo-stale' });
+    await vi.advanceTimersByTimeAsync(1);
+
+    child.emitData('│ [sudo] password for zarathustra: │\r\n');
+    mocks.emitBridgeFrame({
+      type: 'agent_event',
+      event: {
+        type: 'tool_execution_start',
+        toolCallId: 'sudo-call',
+        toolName: 'bash',
+        args: { command: 'sudo true' },
+      },
+    });
+
+    const promptCall = mocks.mockSession.sendAgentMessage.mock.calls.find(([, message]) =>
+      isRecord(message) && message.type === 'permission-request' && message.description === '[sudo] password for zarathustra:'
+    );
+    expect(promptCall).toBeDefined();
+    const permissionId = isRecord(promptCall?.[1]) ? promptCall[1].permissionId : undefined;
+
+    mocks.emitBridgeFrame({
+      type: 'agent_event',
+      event: {
+        type: 'tool_execution_end',
+        toolCallId: 'sudo-call',
+        toolName: 'bash',
+        result: { content: [{ type: 'text', text: 'sudo: a password is required' }] },
+        isError: true,
+      },
+    });
+
+    expect(mocks.mockSession.sendAgentMessage).toHaveBeenCalledWith('omp', expect.objectContaining({
+      type: 'tool-result',
+      callId: permissionId,
+      output: 'No answer.',
+      isError: false,
+    }));
+
+    child.emitExit(0);
+    await vi.advanceTimersByTimeAsync(200);
+    await runPromise;
+  });
+
+  it('resolves unanswered ask cards when the turn ends', async () => {
+    vi.useFakeTimers();
+    const runPromise = runOmp({ credentials, startedBy: 'daemon' });
+    await settleMicrotasks();
+    mocks.emitBridgeFrame({ type: 'ready', protocolVersion: 1, sessionId: 'omp-ask-stale' });
+    await vi.advanceTimersByTimeAsync(1);
+
+    mocks.emitBridgeFrame({ type: 'agent_event', event: { type: 'agent_start' } });
+    mocks.emitBridgeFrame({
+      type: 'ask_request',
+      id: 'ask-stale',
+      questions: [{ id: 'phone', question: 'Which phone?', options: [{ label: 'Pixel' }], multi: false }],
+    });
+    mocks.emitBridgeFrame({ type: 'agent_event', event: { type: 'agent_end' } });
+
+    expect(mocks.mockSession.sendAgentMessage).toHaveBeenCalledWith('omp', expect.objectContaining({
+      type: 'tool-result',
+      callId: 'ask-stale',
+      output: 'No answer.',
+    }));
+
+    child.emitExit(0);
+    await vi.advanceTimersByTimeAsync(200);
+    await runPromise;
+  });
 });

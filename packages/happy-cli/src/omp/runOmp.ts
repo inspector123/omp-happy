@@ -896,6 +896,7 @@ export async function runOmp(opts: RunOmpOptions): Promise<void> {
   let pendingPtyPrompt: PendingPtyPrompt | null = null;
   let ptyPromptScanBuffer = '';
   let ptyPromptTimer: NodeJS.Timeout | null = null;
+  const pendingAskPermissions = new Set<string>();
   const activeDelegateTasksByBridge = new Map<string, Map<string, DelegateTaskBinding[]>>();
   const childMirrorsBySource = new Map<BridgeFrameSource, ChildMirrorState>();
   let bridgeServer: BridgeServer | null = null;
@@ -956,6 +957,19 @@ export async function runOmp(opts: RunOmpOptions): Promise<void> {
     }
     pendingPtyPrompt = null;
     ptyPromptScanBuffer = '';
+  };
+
+  // Resolves a permission card the app still shows as waiting after the
+  // command, run or turn that raised it is gone, so the card stops
+  // demanding input.
+  const resolvePermissionCard = (permissionId: string, reason: string): void => {
+    session.sendAgentMessage('omp', {
+      type: 'tool-result',
+      callId: permissionId,
+      output: reason,
+      id: randomUUID(),
+      isError: false,
+    });
   };
 
   const publishPtyPrompt = (prompt: string, callId?: string): void => {
@@ -1556,6 +1570,14 @@ export async function runOmp(opts: RunOmpOptions): Promise<void> {
     turnStarted = false;
     thinking = false;
     session.keepAlive(false, runMode);
+    if (pendingPtyPrompt) {
+      resolvePermissionCard(pendingPtyPrompt.id, 'No answer.');
+      clearPendingPtyPrompt();
+    }
+    for (const askId of pendingAskPermissions) {
+      pendingAskPermissions.delete(askId);
+      resolvePermissionCard(askId, 'No answer.');
+    }
     session.sendAgentMessage('omp', { type: 'task_complete', id: randomUUID() });
     session.sendSessionEvent({ type: 'ready' });
   };
@@ -1689,6 +1711,7 @@ export async function runOmp(opts: RunOmpOptions): Promise<void> {
         }
         const wasInteractiveBash = activeInteractiveBashCalls.delete(toolCallId);
         if (wasInteractiveBash && pendingPtyPrompt?.callId === toolCallId) {
+          resolvePermissionCard(pendingPtyPrompt.id, 'No answer.');
           clearPendingPtyPrompt();
         } else if (wasInteractiveBash && activeInteractiveBashCalls.size === 0) {
           if (ptyPromptTimer) {
@@ -1696,6 +1719,10 @@ export async function runOmp(opts: RunOmpOptions): Promise<void> {
             ptyPromptTimer = null;
           }
           ptyPromptScanBuffer = '';
+          if (pendingPtyPrompt) {
+            resolvePermissionCard(pendingPtyPrompt.id, 'No answer.');
+            clearPendingPtyPrompt();
+          }
         }
         if (compactTodoCallIds.delete(toolCallId)) {
           emitPlanTodos(event.result);
@@ -1912,6 +1939,7 @@ export async function runOmp(opts: RunOmpOptions): Promise<void> {
       return;
     }
     if (frame.type === 'ask_request') {
+      pendingAskPermissions.add(frame.id);
       session.sendAgentMessage('omp', {
         type: 'permission-request',
         permissionId: frame.id,
@@ -2233,6 +2261,7 @@ export async function runOmp(opts: RunOmpOptions): Promise<void> {
     approved: boolean;
     updatedInput?: { answers?: Record<string, string | string[]>; value?: string };
   }, void>('permission', async (response) => {
+    pendingAskPermissions.delete(response.id);
     if (pendingPtyPrompt?.id === response.id) {
       const answer = response.updatedInput?.answers?.password;
       const value = response.updatedInput?.value ?? (typeof answer === 'string' ? answer : undefined);

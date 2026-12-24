@@ -378,6 +378,16 @@ function applyToolResult(state: ReducerState, c: ToolResultContent, createdAt: n
     message.tool.result = c.content;
     message.tool.completedAt = createdAt;
 
+    // A tool result also resolves a permission card that never received an
+    // explicit decision, such as an ask card resolved because the command
+    // that raised it ended.
+    if (message.tool.permission?.status === 'pending') {
+        message.tool.permission = {
+            ...message.tool.permission,
+            status: c.is_error ? 'denied' : 'approved',
+        };
+    }
+
     // Update permission data if provided by backend
     if (c.permissions) {
         // Merge with existing permission to preserve decision field from agentState

@@ -280,8 +280,12 @@ export const AskUserQuestionView = React.memo<ToolViewProps>(({ tool, sessionId 
         }
     }, [sessionId, permissionId, questions, selections, customAnswers, allQuestionsAnswered, isSubmitting, isPasswordPrompt, secretAnswer]);
 
+    // A card resolved remotely (its command ended, or the turn aborted) has
+    // no local answer; show the resolution text instead of a bare dash.
+    const resultText = typeof tool.result === 'string' ? tool.result.trim() : '';
+
     // Show submitted state
-    if (isSubmitted || tool.state === 'completed') {
+    if (isSubmitted || tool.state === 'completed' || tool.state === 'error') {
         return (
             <ToolSectionView>
                 <View style={styles.submittedContainer}>
@@ -289,7 +293,13 @@ export const AskUserQuestionView = React.memo<ToolViewProps>(({ tool, sessionId 
                         <View key={q.id ?? q.question} style={styles.submittedItem}>
                             <Text style={styles.submittedHeader}>{q.header}:</Text>
                             <Text style={styles.submittedValue}>
-                                {isPasswordPrompt ? '••••••••' : getAnswerValues(q, questions.indexOf(q), selections, customAnswers).join(', ') || '-'}
+                                {(() => {
+                                    const localValue = isPasswordPrompt
+                                        ? (isSubmitted ? '••••••••' : '')
+                                        : getAnswerValues(q, questions.indexOf(q), selections, customAnswers).join(', ');
+                                    if (localValue) return localValue;
+                                    return resultText || '-';
+                                })()}
                             </Text>
                         </View>
                     ))}

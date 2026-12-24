@@ -107,4 +107,60 @@ describe('AskUserQuestion reducer', () => {
             },
         });
     });
+
+    it('completes a pending ask card when its tool result arrives', () => {
+        const state = createReducer();
+        const askMessage: NormalizedMessage = {
+            id: 'message-1',
+            localId: null,
+            createdAt: 1_000,
+            role: 'agent',
+            isSidechain: false,
+            content: [{
+                type: 'tool-call',
+                id: 'ask-1',
+                name: 'AskUserQuestion',
+                input: {
+                    questions: [{
+                        id: 'phone',
+                        question: 'Which phone?',
+                        header: 'Phone',
+                        options: [{ label: 'Pixel' }],
+                        multi: false,
+                    }],
+                },
+                description: 'Which phone?',
+                uuid: 'message-1',
+                parentUUID: null,
+            }],
+        };
+        reducer(state, [askMessage]);
+
+        const resultMessage: NormalizedMessage = {
+            id: 'result-message',
+            localId: null,
+            createdAt: 1_200,
+            role: 'agent',
+            isSidechain: false,
+            content: [{
+                type: 'tool-result',
+                tool_use_id: 'ask-1',
+                content: 'No answer.',
+                is_error: false,
+                uuid: 'result-message',
+                parentUUID: null,
+            }],
+        };
+        const result = reducer(state, [resultMessage]);
+        const askMessageOut = result.messages.find(item => 'tool' in item && item.tool.name === 'AskUserQuestion');
+        const ask = askMessageOut && 'tool' in askMessageOut ? askMessageOut.tool : undefined;
+
+        expect(ask).toMatchObject({
+            state: 'completed',
+            permission: {
+                id: 'ask-1',
+                status: 'approved',
+            },
+        });
+    });
 });
