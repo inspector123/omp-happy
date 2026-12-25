@@ -422,6 +422,9 @@ export async function startDaemon(): Promise<void> {
         if (options.forkedFromMessageId) {
           extraEnv.HAPPY_FORKED_FROM_MESSAGE_ID = options.forkedFromMessageId;
         }
+        if (options.forkName?.trim()) {
+          extraEnv.HAPPY_FORK_NAME = options.forkName.trim();
+        }
         // For fork: spawned Happy CLI needs to know which Claude JSONL to
         // backfill into the fresh Happy session row. Without this, the
         // SDK reads the JSONL silently as context but never re-emits the

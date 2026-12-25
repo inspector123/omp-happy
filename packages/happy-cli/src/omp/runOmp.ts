@@ -869,6 +869,8 @@ export async function runOmp(opts: RunOmpOptions): Promise<void> {
   const forkedSession = (opts.extraArgs ?? []).some(
     (arg) => arg === '--fork' || arg.startsWith('--fork='),
   );
+  // Name typed in the fork sheet; when set it replaces the `Fork: <source title>` default.
+  const forkName = process.env.HAPPY_FORK_NAME?.trim() || undefined;
   let forkReplay: { sourceTitle?: string; modelName?: string } | null = null;
   const RESUME_BACKLOG_WINDOW_MS = 4000;
   const cliStartedAt = Date.now();
@@ -1881,7 +1883,10 @@ export async function runOmp(opts: RunOmpOptions): Promise<void> {
           sourceTitle: frame.title,
           modelName: frame.models?.find((model) => model.code === frame.currentModel)?.value ?? frame.currentModel,
         };
-        if (title && !title.startsWith('Fork: ')) {
+        if (forkName) {
+          title = forkName;
+          bridgeServer?.send({ type: 'set_title', title });
+        } else if (title && !title.startsWith('Fork: ')) {
           title = `Fork: ${title}`;
           bridgeServer?.send({ type: 'set_title', title });
         }

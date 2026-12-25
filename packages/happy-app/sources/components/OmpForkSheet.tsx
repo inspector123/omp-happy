@@ -39,6 +39,7 @@ export const OmpForkSheet = React.memo(function OmpForkSheet(props: OmpForkSheet
     const models = session?.metadata?.models ?? [];
     const currentModel = session?.metadata?.currentModelCode;
     const [selectedCode, setSelectedCode] = React.useState<string | null>(currentModel ?? models[0]?.code ?? null);
+    const [forkName, setForkName] = React.useState('');
     const [query, setQuery] = React.useState('');
     const normalizedQuery = query.trim().toLowerCase();
     const shownModels = normalizedQuery
@@ -51,7 +52,7 @@ export const OmpForkSheet = React.memo(function OmpForkSheet(props: OmpForkSheet
             Modal.alert(t('common.error'), t('session.forkErrorMissingMetadata'));
             return;
         }
-        const result = await forkAndSpawn(source, { ompModel: selectedCode ?? undefined });
+        const result = await forkAndSpawn(source, { ompModel: selectedCode ?? undefined, forkName: forkName.trim() || undefined });
         if (result.type === 'success') {
             onClose?.();
             // Push, not replace: going back from the fork returns to this chat.
@@ -73,6 +74,20 @@ export const OmpForkSheet = React.memo(function OmpForkSheet(props: OmpForkSheet
                         The agent is still working. The fork copies the conversation as saved so far.
                     </Text>
                 )}
+            </View>
+
+            <View style={styles.nameRow}>
+                <TextInput
+                    value={forkName}
+                    onChangeText={setForkName}
+                    placeholder="Name for the new chat (optional)"
+                    placeholderTextColor={theme.colors.textSecondary}
+                    autoCapitalize="words"
+                    autoCorrect={false}
+                    maxLength={80}
+                    returnKeyType="done"
+                    style={styles.nameInput}
+                />
             </View>
 
             {models.length > SEARCH_THRESHOLD && (
@@ -182,6 +197,18 @@ const styles = StyleSheet.create((theme) => ({
         fontSize: 13,
         lineHeight: 18,
         color: theme.colors.warning,
+    },
+    nameRow: {
+        marginHorizontal: 16,
+        marginTop: 12,
+        paddingHorizontal: 12,
+        borderRadius: 10,
+        backgroundColor: theme.colors.surfaceHigh,
+    },
+    nameInput: {
+        paddingVertical: Platform.select({ ios: 9, default: 7 }),
+        fontSize: 15,
+        color: theme.colors.text,
     },
     searchRow: {
         flexDirection: 'row',

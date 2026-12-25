@@ -150,14 +150,14 @@ export class ApiMachineClient {
 
         // Register spawn session handler
         this.rpcHandlerManager.registerHandler('spawn-happy-session', async (params: any) => {
-            const { directory, sessionId, machineId, approvedNewDirectoryCreation, agent, environmentVariables, token, resumeClaudeSessionId, resumeCodexThreadId, resumeOmpSessionId, forkOmpSessionId, ompModel, ompThinkingLevel, parentSessionId, forkedFromMessageId } = params || {};
+            const { directory, sessionId, machineId, approvedNewDirectoryCreation, agent, environmentVariables, token, resumeClaudeSessionId, resumeCodexThreadId, resumeOmpSessionId, forkOmpSessionId, ompModel, ompThinkingLevel, parentSessionId, forkName, forkedFromMessageId } = params || {};
             logger.debug(`[API MACHINE] Spawning session with params: ${JSON.stringify(params)}`);
 
             if (!directory) {
                 throw new Error('Directory is required');
             }
 
-            const result = await spawnSession({ directory, sessionId, machineId, approvedNewDirectoryCreation, agent, environmentVariables, token, resumeClaudeSessionId, resumeCodexThreadId, resumeOmpSessionId, forkOmpSessionId, ompModel, ompThinkingLevel, parentSessionId, forkedFromMessageId });
+            const result = await spawnSession({ directory, sessionId, machineId, approvedNewDirectoryCreation, agent, environmentVariables, token, resumeClaudeSessionId, resumeCodexThreadId, resumeOmpSessionId, forkOmpSessionId, ompModel, ompThinkingLevel, parentSessionId, forkName, forkedFromMessageId });
 
             switch (result.type) {
                 case 'success':

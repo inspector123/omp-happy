@@ -178,6 +178,8 @@ export interface SpawnSessionOptions {
     ompThinkingLevel?: string;
     /** Happy session id this fork was branched from (lineage). */
     parentSessionId?: string;
+    /** Name for the forked chat, set in the fork sheet. Applied as the new chat's title instead of `Fork: <source title>`. */
+    forkName?: string;
     /** Happy message id used as the rewind point (only set for "duplicate"). */
     forkedFromMessageId?: string;
 }
@@ -239,7 +241,7 @@ export interface ResumeSessionOptions {
  */
 export async function machineSpawnNewSession(options: SpawnSessionOptions): Promise<SpawnSessionResult> {
 
-    const { machineId, directory, approvedNewDirectoryCreation = false, token, agent, resumeClaudeSessionId, resumeCodexThreadId, resumeOmpSessionId, forkOmpSessionId, ompModel, ompThinkingLevel, parentSessionId, forkedFromMessageId } = options;
+    const { machineId, directory, approvedNewDirectoryCreation = false, token, agent, resumeClaudeSessionId, resumeCodexThreadId, resumeOmpSessionId, forkOmpSessionId, ompModel, ompThinkingLevel, parentSessionId, forkName, forkedFromMessageId } = options;
 
     try {
         const result = await apiSocket.machineRPC<SpawnSessionResult, {
@@ -255,11 +257,12 @@ export async function machineSpawnNewSession(options: SpawnSessionOptions): Prom
             ompModel?: string,
             ompThinkingLevel?: string,
             parentSessionId?: string,
+            forkName?: string,
             forkedFromMessageId?: string,
         }>(
             machineId,
             'spawn-happy-session',
-            { type: 'spawn-in-directory', directory, approvedNewDirectoryCreation, token, agent, resumeClaudeSessionId, resumeCodexThreadId, resumeOmpSessionId, forkOmpSessionId, ompModel, ompThinkingLevel, parentSessionId, forkedFromMessageId }
+            { type: 'spawn-in-directory', directory, approvedNewDirectoryCreation, token, agent, resumeClaudeSessionId, resumeCodexThreadId, resumeOmpSessionId, forkOmpSessionId, ompModel, ompThinkingLevel, parentSessionId, forkName, forkedFromMessageId }
         );
         return result;
     } catch (error) {
@@ -991,6 +994,8 @@ type ForkOptions = {
     forkedFromMessageId?: string;
     /** OMP only: model the forked chat starts with. Omitted keeps the source session's model. */
     ompModel?: string;
+    /** OMP only: name for the forked chat. Omitted keeps the `Fork: <source title>` default. */
+    forkName?: string;
 };
 
 /**
@@ -1018,6 +1023,7 @@ export async function forkAndSpawn(
             approvedNewDirectoryCreation: false,
             forkOmpSessionId: source.ompSessionId,
             ompModel: opts.ompModel,
+            forkName: opts.forkName,
             parentSessionId: source.sessionId,
         });
         if (spawnResult.type === 'success') {

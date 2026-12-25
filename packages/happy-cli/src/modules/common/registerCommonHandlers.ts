@@ -153,6 +153,8 @@ export interface SpawnSessionOptions {
     ompThinkingLevel?: string;
     /** Happy session id this fork was branched from (lineage). */
     parentSessionId?: string;
+    /** Name for the forked chat, set in the fork sheet. Applied as the new chat's title instead of `Fork: <source title>`. */
+    forkName?: string;
     /** Happy message id used as the rewind point (only set for "duplicate"). */
     forkedFromMessageId?: string;
 }

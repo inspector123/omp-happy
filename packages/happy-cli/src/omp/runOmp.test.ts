@@ -1598,6 +1598,31 @@ describe('runOmp', () => {
     await runPromise;
   });
 
+  it('uses the fork sheet name as the fork title instead of the Fork: default', async () => {
+    vi.useFakeTimers();
+    process.env.HAPPY_FORK_NAME = '  NTFS speed rerun  ';
+    const runPromise = runOmp({ credentials, extraArgs: ['--fork', 'omp-source', '--model', 'zlocal/glm-5.3-flash'] });
+    await settleMicrotasks();
+    mocks.emitBridgeFrame({
+      type: 'ready',
+      protocolVersion: 1,
+      sessionId: 'omp-fork',
+      title: 'Measure NTFS USB drive transfer speed',
+      models: [{ code: 'zlocal/glm-5.3-flash', value: 'GLM 5.3 Flash' }],
+      currentModel: 'zlocal/glm-5.3-flash',
+    });
+    await vi.advanceTimersByTimeAsync(1);
+    delete process.env.HAPPY_FORK_NAME;
+
+    const commands = () => mocks.mockBridgeSocket.write.mock.calls.map(([line]) => JSON.parse(line as string));
+    expect(commands()).toContainEqual({ type: 'set_title', title: 'NTFS speed rerun' });
+    expect(commands()).not.toContainEqual({ type: 'set_title', title: 'Fork: Measure NTFS USB drive transfer speed' });
+
+    child.emitExit(0);
+    await vi.advanceTimersByTimeAsync(200);
+    await runPromise;
+  });
+
 
   it('routes phone images and model selection through the extension bridge', async () => {
     vi.useFakeTimers();
