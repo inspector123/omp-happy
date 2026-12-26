@@ -2422,8 +2422,8 @@ describe('runOmp', () => {
     expect(mocks.mockSession.sendAgentMessage).toHaveBeenCalledWith('omp', expect.objectContaining({
       type: 'tool-result',
       callId: promptMessage.permissionId,
-      output: 'The command finished before a password was entered.',
-      isError: true,
+      output: 'No answer.',
+      isError: false,
     }));
     expect(child.write).not.toHaveBeenCalled();
 
@@ -2463,10 +2463,98 @@ describe('runOmp', () => {
     expect(mocks.mockSession.sendAgentMessage).toHaveBeenCalledWith('omp', expect.objectContaining({
       type: 'tool-result',
       callId: promptMessage.permissionId,
-      output: 'The command finished before a password was entered.',
-      isError: true,
+      output: 'No answer.',
+      isError: false,
     }));
     expect(mocks.mockSession.sendAgentMessage).toHaveBeenCalledWith('omp', expect.objectContaining({ type: 'task_complete' }));
+
+    mocks.emitBridgeFrame({
+      type: 'agent_event',
+      event: {
+        type: 'tool_execution_end',
+        toolCallId: 'sudo-call',
+        toolName: 'bash',
+        result: { content: [{ type: 'text', text: 'done' }] },
+        isError: false,
+      },
+    });
+    child.emitExit(0);
+    await vi.advanceTimersByTimeAsync(200);
+    await runPromise;
+  });
+
+  it('publishes a sudo prompt buried in a large PTY repaint chunk', async () => {
+    vi.useFakeTimers();
+    const runPromise = runOmp({ credentials, startedBy: 'daemon' });
+    await settleMicrotasks();
+    mocks.emitBridgeFrame({ type: 'ready', protocolVersion: 1, sessionId: 'omp-sudo-buried' });
+    await vi.advanceTimersByTimeAsync(1);
+
+    mocks.emitBridgeFrame({
+      type: 'agent_event',
+      event: {
+        type: 'tool_execution_start',
+        toolCallId: 'sudo-call',
+        toolName: 'bash',
+        args: { command: 'sudo true', pty: true },
+      },
+    });
+    // One chunk: the prompt, then more than a buffer's worth of repaint.
+    child.emitData('\u001b[2K│ [sudo] password for zarathustra: \u001b[0m│' + 'x'.repeat(4096));
+    expect(mocks.mockSession.sendAgentMessage).toHaveBeenCalledWith('omp', expect.objectContaining({
+      type: 'permission-request',
+      description: '[sudo] password for zarathustra:',
+      parentToolCallId: 'sudo-call',
+    }));
+
+    mocks.emitBridgeFrame({
+      type: 'agent_event',
+      event: {
+        type: 'tool_execution_end',
+        toolCallId: 'sudo-call',
+        toolName: 'bash',
+        result: { content: [{ type: 'text', text: 'done' }] },
+        isError: false,
+      },
+    });
+    child.emitExit(0);
+    await vi.advanceTimersByTimeAsync(200);
+    await runPromise;
+  });
+
+  it('publishes a sudo prompt streamed through bash partial output', async () => {
+    vi.useFakeTimers();
+    const runPromise = runOmp({ credentials, startedBy: 'daemon' });
+    await settleMicrotasks();
+    mocks.emitBridgeFrame({ type: 'ready', protocolVersion: 1, sessionId: 'omp-sudo-partial' });
+    await vi.advanceTimersByTimeAsync(1);
+
+    mocks.emitBridgeFrame({
+      type: 'agent_event',
+      event: {
+        type: 'tool_execution_start',
+        toolCallId: 'sudo-call',
+        toolName: 'bash',
+        args: { command: 'sudo true', pty: true },
+      },
+    });
+    mocks.emitBridgeFrame({
+      type: 'agent_event',
+      event: {
+        type: 'tool_execution_update',
+        toolCallId: 'sudo-call',
+        toolName: 'bash',
+        partialResult: {
+          content: [{ type: 'text', text: '[sudo] password for zarathustra: ' }],
+          details: {},
+        },
+      },
+    });
+    expect(mocks.mockSession.sendAgentMessage).toHaveBeenCalledWith('omp', expect.objectContaining({
+      type: 'permission-request',
+      description: '[sudo] password for zarathustra:',
+      parentToolCallId: 'sudo-call',
+    }));
 
     mocks.emitBridgeFrame({
       type: 'agent_event',

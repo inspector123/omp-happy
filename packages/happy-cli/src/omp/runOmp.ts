@@ -30,7 +30,7 @@ const KEEPALIVE_INTERVAL_MS = 2_000;
 const MIRROR_FLUSH_DELAY_MS = 150;
 const BRIDGE_READY_TIMEOUT_MS = 15_000;
 const PTY_PROMPT_SETTLE_MS = 120;
-const PTY_PROMPT_MAX_CHARS = 2_048;
+const PTY_PROMPT_MAX_CHARS = 8_192;
 const EXPLICIT_SUDO_PROMPT_PATTERN = /(?:\[sudo\]|sudo:)\s*password(?:\s+for\s+[^:\r\n]+)?:/i;
 const TRAILING_PASSWORD_PROMPT_PATTERN = /(?:^|\n)(?:\[[^\]\r\n]+\]\s*)?password(?:\s+for\s+[^:\r\n]+)?:\s*$/i;
 const SESSION_CLOSE_TIMEOUT_MS = 5_000;
@@ -312,6 +312,19 @@ function detectExplicitSudoPasswordPrompt(value: string): string | null {
 function detectTrailingPasswordPrompt(value: string): string | null {
   const match = TRAILING_PASSWORD_PROMPT_PATTERN.exec(stripTerminalControlSequences(value));
   return match?.[0].trim() ?? null;
+}
+
+// Bash output streamed through tool_execution_update partial results,
+// joined from its text blocks. This is the second channel that can carry
+// a sudo prompt when the bash call runs on its own PTY.
+function extractPartialResultText(partialResult: unknown): string {
+  if (!isRecord(partialResult) || !Array.isArray(partialResult.content)) {
+    return '';
+  }
+  return partialResult.content
+    .filter((block): block is Record<string, unknown> => isRecord(block) && block.type === 'text')
+    .map((block) => asString(block.text) ?? '')
+    .join('');
 }
 function normalizeBridgeToolInput(toolName: string, input: unknown): unknown {
   if (!isRecord(input)) {
@@ -1008,7 +1021,11 @@ export async function runOmp(opts: RunOmpOptions): Promise<void> {
     const callId = activeInteractiveBashCalls.size === 1
       ? activeInteractiveBashCalls.values().next().value
       : undefined;
-    const explicitSudoPrompt = detectExplicitSudoPasswordPrompt(ptyPromptScanBuffer);
+    // Check the incoming chunk on its own as well as the tail buffer: a
+    // TUI repaint can bury the prompt in the middle of one large chunk,
+    // past the end of the buffer, before the next chunk arrives.
+    const explicitSudoPrompt = detectExplicitSudoPasswordPrompt(data)
+      ?? detectExplicitSudoPasswordPrompt(ptyPromptScanBuffer);
     if (explicitSudoPrompt) {
       if (ptyPromptTimer) {
         clearTimeout(ptyPromptTimer);
@@ -1648,6 +1665,12 @@ export async function runOmp(opts: RunOmpOptions): Promise<void> {
       }
       case 'tool_execution_update': {
         applyDelegateTaskProgress(ROOT_BRIDGE_KEY, event);
+        if (asString(event.toolName) === 'bash') {
+          const partialText = extractPartialResultText(event.partialResult);
+          if (partialText) {
+            scanPtyOutputForPasswordPrompt(partialText);
+          }
+        }
         return;
       }
       case 'message_update': {
