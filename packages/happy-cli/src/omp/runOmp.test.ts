@@ -295,6 +295,7 @@ describe('runOmp', () => {
 
     const runPromise = runOmp({
       credentials,
+      startedBy: 'daemon',
       extraArgs: ['--resume', 'omp-session-existing'],
     });
     await settleMicrotasks();
@@ -321,6 +322,41 @@ describe('runOmp', () => {
     });
     await vi.advanceTimersByTimeAsync(1);
 
+    child.emitExit(0);
+    await vi.advanceTimersByTimeAsync(200);
+    await runPromise;
+  });
+
+  it('ignores inherited HAPPY_RECONNECT_* on a terminal start', async () => {
+    // A manual `happy omp` in a tmux pane inherits the tmux server's global
+    // environment, which keeps the HAPPY_RECONNECT_* of the process that
+    // started the server. That must not reconnect to a stale session.
+    vi.useFakeTimers();
+    vi.stubEnv('HAPPY_RECONNECT_SESSION_ID', 'happy-session-existing');
+    vi.stubEnv('HAPPY_RECONNECT_ENCRYPTION_KEY', Buffer.from([1, 2, 3, 4]).toString('base64'));
+    vi.stubEnv('HAPPY_RECONNECT_ENCRYPTION_VARIANT', 'legacy');
+    vi.stubEnv('HAPPY_RECONNECT_SEQ', '7');
+    vi.stubEnv('HAPPY_RECONNECT_METADATA_VERSION', '8');
+    vi.stubEnv('HAPPY_RECONNECT_AGENT_STATE_VERSION', '9');
+
+    const runPromise = runOmp({
+      credentials,
+      startedBy: 'terminal',
+      extraArgs: ['--resume', 'omp-session-existing'],
+    });
+    await settleMicrotasks();
+
+    expect(mocks.mockGetOrCreateSession).toHaveBeenCalledTimes(1);
+    expect(mocks.mockSetupOfflineReconnection).toHaveBeenCalledWith(expect.objectContaining({
+      response: expect.not.objectContaining({ id: 'happy-session-existing' }),
+    }));
+
+    mocks.emitBridgeFrame({
+      type: 'ready',
+      protocolVersion: 1,
+      sessionId: 'omp-session-1',
+    });
+    await vi.advanceTimersByTimeAsync(1);
     child.emitExit(0);
     await vi.advanceTimersByTimeAsync(200);
     await runPromise;

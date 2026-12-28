@@ -406,7 +406,12 @@ Conversation history is preserved on the server, but in-flight tool calls are in
     }
 
     try {
-      let startedBy: 'daemon' | 'terminal' | undefined = undefined;
+      // Manual starts are terminal starts. The daemon always passes
+      // --started-by daemon explicitly; defaulting here keeps runOmp's
+      // daemon-only HAPPY_RECONNECT_* handling from firing on a plain
+      // `happy omp` that merely inherited those variables (e.g. from a
+      // tmux server started inside an omp session).
+      let startedBy: 'daemon' | 'terminal' = 'terminal';
       let verbose = false;
       let yolo = false;
       const extraArgs: string[] = [];

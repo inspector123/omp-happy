@@ -807,9 +807,14 @@ export async function runOmp(opts: RunOmpOptions): Promise<void> {
     parentSessionId: process.env.HAPPY_FORKED_FROM_SESSION_ID || undefined,
     forkedFromMessageId: process.env.HAPPY_FORKED_FROM_MESSAGE_ID || undefined,
   });
-  const reconnectSessionId = process.env.HAPPY_RECONNECT_SESSION_ID;
-  const reconnectKeyBase64 = process.env.HAPPY_RECONNECT_ENCRYPTION_KEY;
-  const reconnectVariant = process.env.HAPPY_RECONNECT_ENCRYPTION_VARIANT as 'legacy' | 'dataKey' | undefined;
+  // HAPPY_RECONNECT_* is a daemon-to-child handoff for resume-in-place.
+  // Honor it only for daemon launches: a manual `happy omp` in a tmux pane
+  // inherits the tmux server's global environment, which keeps whatever
+  // HAPPY_RECONNECT_* the process that started the server had, and would
+  // otherwise reconnect to a stale session and dump its queued prompts.
+  const reconnectSessionId = opts.startedBy === 'daemon' ? process.env.HAPPY_RECONNECT_SESSION_ID : undefined;
+  const reconnectKeyBase64 = opts.startedBy === 'daemon' ? process.env.HAPPY_RECONNECT_ENCRYPTION_KEY : undefined;
+  const reconnectVariant = opts.startedBy === 'daemon' ? process.env.HAPPY_RECONNECT_ENCRYPTION_VARIANT as 'legacy' | 'dataKey' | undefined : undefined;
 
   let response: ApiSession | null;
   if (reconnectSessionId && reconnectKeyBase64 && reconnectVariant) {
