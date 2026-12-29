@@ -99,7 +99,7 @@ export class VoiceService {
     /** Words worth hinting to the transcriber. */
     async keywords(): Promise<string[]> {
         const { chats } = await this.loadChats();
-        return ['OMP', 'fork', ...chats.map((chat) => speakableTitle(chat.title))].slice(0, 12);
+        return ['OMP', 'herdr', 'fork', ...chats.map((chat) => speakableTitle(chat.title))];
     }
 
     async handleTranscript(transcript: string, answering?: string): Promise<TurnResult> {
