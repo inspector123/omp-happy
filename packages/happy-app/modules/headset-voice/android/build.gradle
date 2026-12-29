@@ -13,3 +13,8 @@ android {
     versionName "1.0.0"
   }
 }
+
+dependencies {
+  // 6.2 needs compileSdk 37, which this app's Android Gradle plugin does not support.
+  implementation 'org.lsposed.hiddenapibypass:hiddenapibypass:6.1'
+}

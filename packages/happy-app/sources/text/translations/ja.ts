@@ -670,6 +670,7 @@ export const ja: TranslationStructure = {
         off: 'オフ',
         noTranscription: '音声はオンですが、このコンピューターには音声を文字にするためのOpenAIキーがありません。',
         permissionNeeded: 'Happyにはマイクと付近のデバイスの権限が必要です。',
+        setupFailed: 'このコンピューターで音声をオンにできませんでした。オンラインか確認して、もう一度お試しください。',
         openSettings: '設定を開く',
     },
 

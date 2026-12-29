@@ -223,6 +223,7 @@ export const MachineMetadataSchema = z.object({
         happyAgentAuthenticated: z.boolean(),
         detectedAt: z.number(),
     }).optional(),
+    voiceControl: z.boolean().optional(), // The daemon answers the `voice-setup` RPC
 });
 
 export type MachineMetadata = z.infer<typeof MachineMetadataSchema>;

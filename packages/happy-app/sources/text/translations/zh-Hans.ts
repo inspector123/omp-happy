@@ -670,6 +670,7 @@ export const zhHans: TranslationStructure = {
         off: '关闭',
         noTranscription: '语音已开启，但这台电脑没有用于语音转文字的 OpenAI 密钥。',
         permissionNeeded: 'Happy 需要麦克风和附近设备权限。',
+        setupFailed: '无法通过这台电脑开启语音。请确认它在线，然后重试。',
         openSettings: '打开设置',
     },
 

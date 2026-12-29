@@ -685,6 +685,7 @@ export const pl: TranslationStructure = {
         off: 'Wyłączony',
         noTranscription: 'Głos jest włączony, ale ten komputer nie ma klucza OpenAI do zamiany mowy na tekst.',
         permissionNeeded: 'Happy potrzebuje uprawnień do mikrofonu i urządzeń w pobliżu.',
+        setupFailed: 'Nie udało się włączyć głosu na tym komputerze. Sprawdź, czy jest online, i spróbuj ponownie.',
         openSettings: 'Otwórz ustawienia',
     },
 

@@ -171,11 +171,16 @@ class HeadsetVoiceService : Service() {
     val known = mutableSetOf<String>()
     while (replies === Thread.currentThread()) {
       try {
-        val events = (channel ?: return).waitForEvents(known)
+        val channel = channel ?: return
+        // The events request stays open for a while, so check the connection first.
+        if (status.workstation != "connected") {
+          channel.hello()
+          status = status.copy(workstation = "connected")
+        }
+        val events = channel.waitForEvents(known)
         if (replies !== Thread.currentThread()) return
         events.filter { known.add(it.id) }.forEach(session::announce)
         known.retainAll(events.map { it.id }.toSet())
-        status = status.copy(workstation = "connected")
       } catch (error: InterruptedException) {
         return
       } catch (error: Exception) {

@@ -668,6 +668,7 @@ export const pt: TranslationStructure = {
         off: 'Desligado',
         noTranscription: 'A voz está ligada, mas este computador não tem uma chave OpenAI para converter fala em texto.',
         permissionNeeded: 'O Happy precisa das permissões de microfone e dispositivos próximos.',
+        setupFailed: 'Não foi possível ligar a voz com este computador. Verifique se está online e tente novamente.',
         openSettings: 'Abrir definições',
     },
 

@@ -669,6 +669,7 @@ export const zhHant: TranslationStructure = {
         off: '關閉',
         noTranscription: '語音已開啟，但這台電腦沒有用於語音轉文字的 OpenAI 金鑰。',
         permissionNeeded: 'Happy 需要麥克風和附近裝置權限。',
+        setupFailed: '無法透過這台電腦開啟語音。請確認它在線上，然後再試一次。',
         openSettings: '打開設定',
     },
 

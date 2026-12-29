@@ -5,7 +5,7 @@
  *   pnpm exec tsx src/voice/evals/phrases.ts
  */
 import { OmpGateway } from '../ompGateway';
-import { routeTranscript, type RouterChat, type RouterDecision } from '../router';
+import { resolveAnswer, routeTranscript, type AnswerDecision, type RouterChat, type RouterDecision } from '../router';
 
 const NOW = Date.parse('2026-12-29T18:00:00Z');
 const minutes = (count: number): number => NOW - count * 60_000;
@@ -93,6 +93,21 @@ const PHRASES: Phrase[] = [
     { say: 'Hello', current: null, action: 'ask' },
 ];
 
+/** What is heard right after "Tap tempo metronome, sending." for the message "make the play button bigger". */
+const ANSWERS: [heard: string, outcome: AnswerDecision['outcome'], chat?: string][] = [
+    ['No', 'cancel'],
+    ['Stop, never mind', 'cancel'],
+    ["Don't send that", 'cancel'],
+    ['Yes', 'accept'],
+    ['No, the one with the light', 'chat', 'light'],
+    ['No, start a new chat for that', 'new_chat'],
+    ['Actually say make the play button red', 'replace'],
+    ['Thank you.', 'unrelated'],
+    ['You', 'unrelated'],
+    ['Um', 'unrelated'],
+    ["I'll be down in a minute, honey", 'unrelated'],
+];
+
 function normalize(text: string): string {
     return text.toLowerCase().replace(/[.?!,]+$/, '').trim();
 }
@@ -123,5 +138,16 @@ for (const phrase of PHRASES) {
     if (found.length === 0) right += 1;
     else console.log(`MISS  "${phrase.say}": ${found.join(', ')}`);
 }
-gateway.close();
 console.log(`${right} of ${PHRASES.length} spoken commands right`);
+
+let answersRight = 0;
+for (const [heard, outcome, chat] of ANSWERS) {
+    const answer = await resolveAnswer({
+        original: 'Make the play button bigger', said: 'Tap tempo metronome, sending.', answer: heard, chats: CHATS, currentChatId: 'tap', now: NOW,
+    }, gateway.runToolCall);
+    const target = answer.outcome === 'chat' ? answer.target.chatId : undefined;
+    if (answer.outcome === outcome && target === chat) answersRight += 1;
+    else console.log(`MISS  "${heard}": ${answer.outcome} ${target ?? ''}`);
+}
+gateway.close();
+console.log(`${answersRight} of ${ANSWERS.length} answers right`);

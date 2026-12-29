@@ -669,6 +669,7 @@ export const es: TranslationStructure = {
         off: 'Desactivado',
         noTranscription: 'La voz está activada, pero este ordenador no tiene una clave de OpenAI para convertir voz en texto.',
         permissionNeeded: 'Happy necesita los permisos de micrófono y dispositivos cercanos.',
+        setupFailed: 'No se pudo activar la voz con este ordenador. Comprueba que esté en línea e inténtalo de nuevo.',
         openSettings: 'Abrir ajustes',
     },
 

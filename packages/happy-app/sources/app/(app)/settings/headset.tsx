@@ -1,6 +1,7 @@
 import React from 'react';
 import { Linking } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useUnistyles } from 'react-native-unistyles';
 import { Item } from '@/components/Item';
 import { ItemGroup } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
@@ -12,14 +13,17 @@ import { useHappyAction } from '@/hooks/useHappyAction';
 import { Modal } from '@/modal';
 import { useAllMachines, useLocalSetting } from '@/sync/storage';
 import { t } from '@/text';
+import { HappyError } from '@/utils/errors';
 import { machineDisplayName } from '@/utils/machineUtils';
 
 const STEMS: HeadsetStem[] = ['left', 'right'];
 
 export default React.memo(function HeadsetVoiceSettingsScreen() {
+    const { theme } = useUnistyles();
     const saved = useLocalSetting('headsetVoice');
     const status = useHeadsetVoiceStatus();
-    const machines = useAllMachines();
+    // Computers without the voice service would only answer with an error.
+    const machines = useAllMachines().filter((machine) => machine.metadata?.voiceControl === true);
     const [choice, setChoice] = React.useState<{ machineId: string; stem: HeadsetStem } | null>(null);
     const machineId = choice?.machineId ?? saved?.machineId ?? machines[0]?.id;
     const stem = choice?.stem ?? saved?.stem ?? 'right';
@@ -29,7 +33,10 @@ export default React.memo(function HeadsetVoiceSettingsScreen() {
             Modal.alert(t('common.error'), t('headsetVoice.noComputer'));
             return;
         }
-        const result = await enableHeadsetVoice(machineId, stem);
+        const result = await enableHeadsetVoice(machineId, stem).catch((error: unknown) => {
+            console.error('[headset voice] Could not turn on', error);
+            throw new HappyError(t('headsetVoice.setupFailed'), true);
+        });
         if (result === 'permission-denied') {
             Modal.alert(t('headsetVoice.title'), t('headsetVoice.permissionNeeded'), [
                 { text: t('common.cancel'), style: 'cancel' },
@@ -47,6 +54,7 @@ export default React.memo(function HeadsetVoiceSettingsScreen() {
     }, [choice]);
 
     const airPods = status?.airPods ?? 'disconnected';
+    const checkmark = <Ionicons name="checkmark" size={20} color={theme.colors.header.tint} />;
     return (
         <ItemList style={{ paddingTop: 0 }}>
             <ItemGroup footer={t('headsetVoice.footer')}>
@@ -75,7 +83,7 @@ export default React.memo(function HeadsetVoiceSettingsScreen() {
                     <Item
                         key={machine.id}
                         title={machineDisplayName(machine)}
-                        selected={machine.id === machineId}
+                        rightElement={machine.id === machineId ? checkmark : undefined}
                         onPress={() => setChoice({ machineId: machine.id, stem })}
                         showChevron={false}
                     />
@@ -87,7 +95,7 @@ export default React.memo(function HeadsetVoiceSettingsScreen() {
                     <Item
                         key={option}
                         title={option === 'left' ? t('headsetVoice.left') : t('headsetVoice.right')}
-                        selected={option === stem}
+                        rightElement={option === stem ? checkmark : undefined}
                         onPress={() => machineId && setChoice({ machineId, stem: option })}
                         showChevron={false}
                     />

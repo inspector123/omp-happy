@@ -6,6 +6,7 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothSocket
 import android.os.ParcelUuid
 import android.util.Log
+import org.lsposed.hiddenapibypass.HiddenApiBypass
 import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -69,6 +70,7 @@ internal class AirPodsLink(
       send(REQUEST_NOTIFICATIONS)
       send(control(STEM_CONFIG, HOLD_BIT))
       failures = 0
+      Log.i(TAG, "AirPods connected")
       onState(State.CONNECTED, null)
       read(opened)
     } catch (error: Exception) {
@@ -97,6 +99,7 @@ internal class AirPodsLink(
     if (packet.size < 8 || packet[0] != 0x04.toByte() || packet[2] != 0x04.toByte()) return
     when (packet[4]) {
       OP_STEM_PRESS -> if (packet[6] == PRESS_HOLD) {
+        Log.i(TAG, "Stem hold: ${if (packet[7] == Stem.LEFT.code) "left" else "right"}")
         if (packet[7] == voiceStem().code) onHold() else cycleNoiseControl()
       }
       OP_CONTROL -> when (packet[6]) {
@@ -130,10 +133,13 @@ internal class AirPodsLink(
   }
 
   /**
-   * Android has no public constructor for a classic L2CAP socket. The hidden
-   * constructor's parameters changed between releases, so this tries the known forms.
+   * Android's public API opens L2CAP sockets only for Bluetooth LE, and AirPods
+   * use classic Bluetooth. The constructor for those is blocked for apps, so this
+   * lifts the block for that class in this process. Its parameters changed
+   * between releases, so the known forms are tried in turn.
    */
   private fun openSocket(device: BluetoothDevice): BluetoothSocket {
+    HiddenApiBypass.addHiddenApiExemptions("Landroid/bluetooth/BluetoothSocket;")
     val uuid = ParcelUuid(SERVICE_UUID)
     @Suppress("DEPRECATION") val adapter = BluetoothAdapter.getDefaultAdapter()
     val forms = listOf(
@@ -152,7 +158,7 @@ internal class AirPodsLink(
         last = error
       }
     }
-    throw IOException("This Android version does not allow the AirPods connection", last)
+    throw IOException("This Android version blocks the Bluetooth connection AirPods use for stem holds (${last?.javaClass?.simpleName})", last)
   }
 
   companion object {

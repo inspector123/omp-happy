@@ -271,18 +271,19 @@ Outcomes:
 - cancel: drop the message ("no", "stop", "never mind") without naming another place for it.
 - chat: the original message belongs to one of the listed chats instead, or the answer picks one. Set chat to its label.
 - new_chat: the original message should start a new chat.
-- other: the answer adds missing information, or is a different message altogether.
+- replace: the developer says the message again in other words, supplies something the system asked for, or gives a different instruction instead.
+- unrelated: background noise, a filler ("thank you", "um", "you"), talk with someone else, or anything that does not respond to the system. When in doubt between this and replace, choose this.
 
 spoken_name: for chat, two to five plain words to say aloud for that chat. No emoji. Otherwise null.`;
 
 const answerSchema = z.object({
-    outcome: z.enum(['accept', 'cancel', 'chat', 'new_chat', 'other']),
+    outcome: z.enum(['accept', 'cancel', 'chat', 'new_chat', 'replace', 'unrelated']),
     chat: optionalText,
     spoken_name: optionalText,
 });
 
 export type AnswerDecision =
-    | { outcome: 'accept' | 'cancel' | 'new_chat' | 'other' }
+    | { outcome: 'accept' | 'cancel' | 'new_chat' | 'replace' | 'unrelated' }
     | { outcome: 'chat'; target: Target };
 
 /** Interprets what the user says right after a confirmation or a question. */
@@ -314,7 +315,7 @@ export async function resolveAnswer(
     }));
     if (raw.outcome !== 'chat') return { outcome: raw.outcome };
     const chat = input.chats[labels.indexOf(raw.chat ?? '')];
-    if (!chat) return { outcome: 'other' };
+    if (!chat) return { outcome: 'unrelated' };
     return {
         outcome: 'chat',
         target: { chatId: chat.ompSessionId, title: chat.title, spokenName: raw.spoken_name ?? speakableTitle(chat.title) },

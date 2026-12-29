@@ -27,6 +27,11 @@ internal class VoiceChannel(private val urls: List<String>, key: ByteArray) {
   /** Address that answered last. Tried first, so a home or Tailscale switch costs one timeout. */
   @Volatile private var preferred = urls.firstOrNull()
 
+  /** Returns when the workstation answered, and throws when it did not. */
+  fun hello() {
+    request(JSONObject().put("type", "hello"), timeoutMs = SHORT_TIMEOUT_MS)
+  }
+
   fun turn(wav: ByteArray, answering: String?): TurnResult {
     val header = JSONObject().put("type", "turn")
     if (answering != null) header.put("answering", answering)

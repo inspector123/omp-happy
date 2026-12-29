@@ -75,11 +75,14 @@ async function handle(options: VoiceServerOptions, header: Record<string, unknow
             const transcript = request.text ?? await options.transcribe(body, await service.keywords());
             const transcribedAt = Date.now();
             const result = await service.handleTranscript(transcript, request.answering);
-            logger.debug(`[voice] Turn: transcribed in ${transcribedAt - startedAt} ms, routed in ${Date.now() - transcribedAt} ms, next=${result.next}`);
+            logger.debug(`[voice] Turn: transcribed in ${transcribedAt - startedAt} ms, routed in ${Date.now() - transcribedAt} ms, ${transcript.length} characters, answering=${request.answering !== undefined}, next=${result.next}`);
             return { ...result };
         }
-        case 'commit':
-            return { ...await service.commit(request.dialogId) };
+        case 'commit': {
+            const result = await service.commit(request.dialogId);
+            logger.debug(`[voice] Commit: ${result.error ?? 'sent'}`);
+            return { ...result };
+        }
         case 'events':
             return { events: await service.waitForEvents(request.known, EVENT_WAIT_MS) };
         case 'heard':

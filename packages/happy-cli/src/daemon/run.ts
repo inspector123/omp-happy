@@ -51,6 +51,7 @@ export const initialMachineMetadata: MachineMetadata = {
   happyLibDir: projectPath(),
   cliAvailability: detectCLIAvailability(),
   resumeSupport: { ...detectResumeSupport(), rpcAvailable: true },
+  voiceControl: true,
 };
 
 export async function startDaemon(): Promise<void> {

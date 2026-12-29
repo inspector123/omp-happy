@@ -669,6 +669,7 @@ export const ca: TranslationStructure = {
         off: 'Desactivat',
         noTranscription: 'La veu està activada, però aquest ordinador no té una clau d\'OpenAI per convertir veu en text.',
         permissionNeeded: 'Happy necessita els permisos de micròfon i dispositius propers.',
+        setupFailed: 'No s\'ha pogut activar la veu amb aquest ordinador. Comprova que estigui en línia i torna-ho a provar.',
         openSettings: 'Obre la configuració',
     },
 

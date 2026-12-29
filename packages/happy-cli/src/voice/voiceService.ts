@@ -103,7 +103,13 @@ export class VoiceService {
     }
 
     async handleTranscript(transcript: string, answering?: string): Promise<TurnResult> {
-        if (!transcript) return { transcript, say: "I didn't catch that.", next: 'done' };
+        const heard = this.dialog;
+        if (!transcript) {
+            // Silence or noise after a confirmation is not an objection.
+            return heard?.decision && heard.id === answering
+                ? { transcript, say: '', next: 'commit', dialogId: heard.id }
+                : { transcript, say: "I didn't catch that.", next: 'done' };
+        }
         const { chats, happyByOmpId, index } = await this.loadChats();
         const currentChatId = this.currentChatId(chats);
         const dialog = this.dialog;
@@ -112,14 +118,17 @@ export class VoiceService {
             const answer = await resolveAnswer({
                 original: dialog.transcript, said: dialog.said, answer: transcript, chats, currentChatId, now: this.now(),
             }, this.deps.runToolCall);
+            logger.debug(`[voice] Answer to "${dialog.decision?.action ?? 'question'}": ${answer.outcome}`);
             switch (answer.outcome) {
                 case 'cancel':
                     return { transcript, say: 'Dropped.', next: 'done' };
                 case 'accept':
+                case 'unrelated':
                     if (dialog.decision) {
                         this.dialog = dialog;
                         return { transcript, say: '', next: 'commit', dialogId: dialog.id };
                     }
+                    transcript = `${dialog.transcript} ${transcript}`;
                     break;
                 case 'chat':
                     return await this.present(transcript, retarget(dialog, answer.target), happyByOmpId, dialog.transcript);
@@ -127,7 +136,7 @@ export class VoiceService {
                     return await this.present(transcript, {
                         action: 'new_chat', message: messageOf(dialog), model: modelOf(dialog), name: null,
                     }, happyByOmpId, dialog.transcript);
-                case 'other':
+                case 'replace':
                     // A question such as "Which model?" is answered by adding to the original request.
                     if (!dialog.decision) transcript = `${dialog.transcript} ${transcript}`;
                     break;

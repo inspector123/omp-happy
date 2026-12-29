@@ -203,6 +203,20 @@ describe('voice service', () => {
         service.close();
     });
 
+    it.each([
+        ['nothing was understood', '', null],
+        ['someone else is talking', 'thank you', { outcome: 'unrelated' }],
+    ])('still sends the message when %s after the confirmation', async (_case, heard, answer) => {
+        const service = new VoiceService(deps);
+        const turn = await service.handleTranscript('make it louder');
+        deps.runToolCall = vi.fn(async () => answer);
+        const next = await service.handleTranscript(heard, turn.dialogId);
+        expect(next).toMatchObject({ next: 'commit', dialogId: turn.dialogId });
+        expect(await service.commit(next.dialogId!)).toMatchObject({ error: null });
+        expect(deps.send.mock.calls[0][1]).toBe('make it louder');
+        service.close();
+    });
+
     it('reopens a closed chat before sending', async () => {
         chats[0].active = false;
         const service = new VoiceService(deps);

@@ -668,6 +668,7 @@ export const en: TranslationStructure = {
         off: 'Off',
         noTranscription: 'Voice is on, but this computer has no OpenAI key to turn speech into text.',
         permissionNeeded: 'Happy needs the microphone and nearby devices permissions.',
+        setupFailed: 'Could not turn voice on with this computer. Check that it is online, then try again.',
         openSettings: 'Open Settings',
     },
 

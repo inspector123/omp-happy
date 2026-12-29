@@ -153,6 +153,8 @@ export const MachineMetadataSchema = z.object({
     happyAgentAuthenticated: z.boolean(),
     detectedAt: z.number(),
   }).optional(),
+  /** This daemon answers the `voice-setup` RPC. The phone offers only such computers for headset voice. */
+  voiceControl: z.boolean().optional(),
 })
 
 export type MachineMetadata = z.infer<typeof MachineMetadataSchema>

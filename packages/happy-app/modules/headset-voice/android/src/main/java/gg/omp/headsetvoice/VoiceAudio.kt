@@ -134,6 +134,7 @@ internal class VoiceAudio(private val context: Context) {
     val lead = ArrayDeque<ByteArray>()
     val detector = SpeechDetector()
     var heardSpeech = false
+    var speechMs = 0L
     var silenceMs = 0L
     var elapsedMs = 0L
     while (elapsedMs < MAX_RECORDING_MS) {
@@ -141,12 +142,13 @@ internal class VoiceAudio(private val context: Context) {
       if (count <= 0) break
       val bytes = ByteBuffer.allocate(count * 2).order(ByteOrder.LITTLE_ENDIAN).also { buffer -> repeat(count) { buffer.putShort(frame[it]) } }.array()
       elapsedMs += FRAME_MS
-      val speech = detector.isSpeech(frame, count)
+      val loud = detector.isLoud(frame, count)
       if (!heardSpeech) {
         lead.addLast(bytes)
         if (lead.size > LEAD_FRAMES) lead.removeFirst()
-        if (speech) {
+        if (detector.hasSpeechStarted) {
           heardSpeech = true
+          speechMs = START_LOUD_FRAMES * FRAME_MS
           lead.forEach(recording::write)
         } else if (elapsedMs >= startTimeoutMs || finishRecording) {
           return null
@@ -154,10 +156,23 @@ internal class VoiceAudio(private val context: Context) {
         continue
       }
       recording.write(bytes)
-      silenceMs = if (speech) 0 else silenceMs + FRAME_MS
-      if (silenceMs >= END_SILENCE_MS || finishRecording) break
+      if (loud) speechMs += FRAME_MS
+      silenceMs = if (loud) 0 else silenceMs + FRAME_MS
+      if (finishRecording) break
+      if (silenceMs < END_SILENCE_MS) continue
+      if (speechMs >= MIN_SPEECH_MS || elapsedMs >= startTimeoutMs) break
+      // That was a cough or a bump. Keep waiting for words.
+      Log.i(TAG, "Ignored a $speechMs ms noise (${detector.levels})")
+      heardSpeech = false
+      speechMs = 0
+      silenceMs = 0
+      recording.reset()
+      lead.clear()
+      detector.restart()
     }
-    return if (heardSpeech) wav(recording.toByteArray()) else null
+    val accepted = heardSpeech && speechMs >= MIN_SPEECH_MS
+    Log.i(TAG, "Recorded $elapsedMs ms, $speechMs ms of speech, accepted=$accepted (${detector.levels})")
+    return if (accepted) wav(recording.toByteArray()) else null
   }
 
   fun play(tone: Tone) {
@@ -247,9 +262,16 @@ internal class VoiceAudio(private val context: Context) {
   /** Loudness detector that follows the background noise level. */
   private class SpeechDetector {
     private var noise = 150.0
-    private var loudFrames = 0
+    private var peak = 0.0
+    private val recent = ArrayDeque<Boolean>()
 
-    fun isSpeech(frame: ShortArray, count: Int): Boolean {
+    /** Speech has begun once enough of the last half second was loud. A single click never gets there. */
+    val hasSpeechStarted: Boolean get() = recent.count { it } >= START_LOUD_FRAMES
+    val levels: String get() = "noise ${noise.toInt()}, peak ${peak.toInt()}"
+
+    fun restart() = recent.clear()
+
+    fun isLoud(frame: ShortArray, count: Int): Boolean {
       var sum = 0.0
       for (index in 0 until count) sum += frame[index].toDouble() * frame[index]
       val level = sqrt(sum / count)
@@ -257,8 +279,10 @@ internal class VoiceAudio(private val context: Context) {
       // Falls quickly to a quieter background and rises slowly, so speech does not raise it much.
       val rate = if (level < noise) 0.2 else 1 - exp(-FRAME_MS / 4000.0)
       noise += (level - noise) * rate
-      loudFrames = if (loud) loudFrames + 1 else 0
-      return loudFrames >= MIN_LOUD_FRAMES
+      peak = max(peak, level)
+      recent.addLast(loud)
+      if (recent.size > RECENT_FRAMES) recent.removeFirst()
+      return loud
     }
   }
 
@@ -268,14 +292,17 @@ internal class VoiceAudio(private val context: Context) {
     private const val FRAME_MS = 20L
     private const val FRAME_SAMPLES = SAMPLE_RATE * 20 / 1000
     /** Kept from before speech was detected, so soft first sounds are not lost. */
-    private const val LEAD_FRAMES = 25
+    private const val LEAD_FRAMES = 40
     private const val END_SILENCE_MS = 1_600L
     private const val MAX_RECORDING_MS = 60_000L
     private const val MIC_SWITCH_TIMEOUT_MS = 4_000L
     private const val MIC_START_TIMEOUT_MS = 3_000L
     private const val MIN_SPEECH_LEVEL = 260.0
     private const val SPEECH_RATIO = 3.0
-    private const val MIN_LOUD_FRAMES = 3
+    private const val RECENT_FRAMES = 25
+    private const val START_LOUD_FRAMES = 8
+    /** "No" takes about 250 ms. Shorter sounds are not words. */
+    private const val MIN_SPEECH_MS = 220L
     private const val TONE_RATE = 48_000
     private const val TONE_LEVEL = 0.22
     private const val FADE_SAMPLES = 480.0

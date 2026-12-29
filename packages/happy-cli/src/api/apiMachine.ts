@@ -125,6 +125,7 @@ export class ApiMachineClient {
     private rpcHandlerManager: RpcHandlerManager;
     private resumeSessionHandler: ((sessionId: string, options?: { model?: string; permissionMode?: string }) => Promise<SpawnSessionResult>) | null = null;
     private reconnectInterval: NodeJS.Timeout | null = null;
+    private hasVoiceSetup = false;
 
     constructor(
         private token: string,
@@ -154,6 +155,7 @@ export class ApiMachineClient {
 
         if (voiceSetup) {
             this.rpcHandlerManager.registerHandler('voice-setup', voiceSetup);
+            this.hasVoiceSetup = true;
         }
 
         // Register spawn session handler
@@ -558,6 +560,7 @@ export class ApiMachineClient {
                     ...(metadata || {} as any),
                     cliAvailability: newAvailability,
                     resumeSupport: { ...newResumeSupport, rpcAvailable: !!this.resumeSessionHandler },
+                    voiceControl: this.hasVoiceSetup,
                 })).catch((err) => {
                     logger.debug('[API MACHINE] Failed to update machine capabilities:', err);
                 });
