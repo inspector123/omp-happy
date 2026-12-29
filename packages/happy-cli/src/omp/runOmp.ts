@@ -14,7 +14,7 @@ import type { AgentMessageData, ApiSessionClient } from '@/api/apiSession';
 import type { Session as ApiSession, UserMessage } from '@/api/types';
 import { decodeBase64, encodeBase64 } from '@/api/encryption';
 import { registerKillSessionHandler } from '@/claude/registerKillSessionHandler';
-import { notifyDaemonSessionStarted, notifyDaemonSessionTitle } from '@/daemon/controlClient';
+import { notifyDaemonRunState, notifyDaemonSessionStarted, notifyDaemonSessionTitle } from '@/daemon/controlClient';
 import { initialMachineMetadata } from '@/daemon/run';
 import { projectPath } from '@/projectPath';
 import type { Credentials } from '@/persistence';
@@ -1604,6 +1604,7 @@ export async function runOmp(opts: RunOmpOptions): Promise<void> {
     }
     session.sendAgentMessage('omp', { type: 'task_complete', id: randomUUID() });
     session.sendSessionEvent({ type: 'ready' });
+    void notifyDaemonRunState(process.pid, false).catch(() => {});
   };
 
   // Assistant turns that ended in a provider error carry no text content, so
@@ -1666,6 +1667,7 @@ export async function runOmp(opts: RunOmpOptions): Promise<void> {
         thinking = true;
         session.keepAlive(thinking, runMode);
         session.sendAgentMessage('omp', { type: 'task_started', id: randomUUID() });
+        void notifyDaemonRunState(process.pid, true).catch(() => {});
         return;
       }
       case 'tool_execution_update': {
@@ -2120,9 +2122,10 @@ export async function runOmp(opts: RunOmpOptions): Promise<void> {
     const text = message.content.text?.trim() ?? '';
     // Both terminal and phone input share one control path. The app-backed
     // Ask tool remains active, so creating or typing locally cannot flip mode.
-    if (!steering && typeof message.meta?.model === 'string') {
+    const chatOnlyModel = message.meta?.modelScope === 'chat';
+    if ((!steering || chatOnlyModel) && typeof message.meta?.model === 'string') {
       bridgeServer?.send({ type: 'set_model', spec: message.meta.model });
-      void persistSelectedModel(message.meta.model);
+      if (!chatOnlyModel) void persistSelectedModel(message.meta.model);
     }
     if (!steering && typeof message.meta?.effort === 'string') {
       bridgeServer?.send({ type: 'set_thinking_level', level: message.meta.effort });
@@ -2130,7 +2133,7 @@ export async function runOmp(opts: RunOmpOptions): Promise<void> {
     bridgeServer?.send({
       type: 'prompt',
       text,
-      ...(steering ? { deliverAs: 'steer' as const } : {}),
+      ...(steering ? { deliverAs: message.meta?.delivery ?? 'steer' } : {}),
       images: attachments.map((attachment) => ({
         data: Buffer.from(attachment.data).toString('base64'),
         mimeType: attachment.mimeType || 'image/jpeg',
@@ -2170,7 +2173,8 @@ export async function runOmp(opts: RunOmpOptions): Promise<void> {
     }
     const text = message.content.text?.trim() ?? '';
     log(`Received phone prompt (${text.length} chars, ${attachmentsForThisMessage.length} images)`);
-    if (resumedSession && Date.now() - cliStartedAt < RESUME_BACKLOG_WINDOW_MS) {
+    const sentAfterResume = (message.meta?.sentAt ?? 0) > cliStartedAt;
+    if (resumedSession && !sentAfterResume && Date.now() - cliStartedAt < RESUME_BACKLOG_WINDOW_MS) {
       ignoredResumeBacklog += 1;
       log(`Ignored prompt queued while the session was down (${ignoredResumeBacklog} total, ${text.length} chars)`);
       return;
@@ -2243,14 +2247,16 @@ export async function runOmp(opts: RunOmpOptions): Promise<void> {
   });
   session.rpcHandlerManager.registerHandler<{
     model: string;
+    /** False changes only this chat. The phone's model picker leaves it out and also updates the OMP default. */
+    makeDefault?: boolean;
   }, {
     success: boolean;
-  }>('set-model', async ({ model }) => {
+  }>('set-model', async ({ model, makeDefault = true }) => {
     const normalizedModel = model.trim();
     if (!normalizedModel) {
       return { success: false };
     }
-    const persistedPromise = persistSelectedModel(normalizedModel);
+    const persistedPromise = makeDefault ? persistSelectedModel(normalizedModel) : Promise.resolve(false);
     await waitForBridgeReady();
     const sent = bridgeServer?.send({ type: 'set_model', spec: normalizedModel }) ?? false;
     const persisted = await persistedPromise;

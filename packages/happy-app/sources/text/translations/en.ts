@@ -646,6 +646,31 @@ export const en: TranslationStructure = {
         overwrite: 'Overwrite',
     },
 
+    headsetVoice: {
+        // Headset voice settings screen
+        title: 'Headset Voice',
+        subtitle: 'Hold your headset control to talk to a chat',
+        enable: 'Voice control',
+        footer: 'Hold the AirPods stem, or the control your headset uses for its voice assistant. Speak after the tone and pause to finish.',
+        tryIt: 'Try it now',
+        computer: 'Computer',
+        noComputer: 'No computer is online.',
+        stem: 'AirPods stem for voice',
+        stemFooter: 'The other stem switches noise control.',
+        left: 'Left',
+        right: 'Right',
+        status: 'Status',
+        connected: 'Connected',
+        connecting: 'Connecting',
+        notConnected: 'Not connected',
+        microphone: 'Microphone',
+        ready: 'Ready',
+        off: 'Off',
+        noTranscription: 'Voice is on, but this computer has no OpenAI key to turn speech into text.',
+        permissionNeeded: 'Happy needs the microphone and nearby devices permissions.',
+        openSettings: 'Open Settings',
+    },
+
     settingsVoice: {
         // Voice settings screen
         languageTitle: 'Language',

@@ -101,6 +101,14 @@ export async function notifyDaemonSessionTitle(hostPid: number, title: string): 
   return daemonPost('/session-title', { hostPid, title });
 }
 
+/**
+ * Tell the daemon that a chat started or finished a run, so voice control
+ * knows which chats are busy and when a reply is ready to be read out.
+ */
+export async function notifyDaemonRunState(hostPid: number, running: boolean): Promise<{ error?: string } | any> {
+  return daemonPost('/session-run-state', { hostPid, running });
+}
+
 
 export async function listDaemonSessions(): Promise<ListedDaemonSession[]> {
   const result = await daemonPost('/list');

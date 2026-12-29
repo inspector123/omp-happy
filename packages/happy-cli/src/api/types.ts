@@ -200,7 +200,10 @@ export const MessageMetaSchema = z.object({
   customSystemPrompt: z.string().nullable().optional(), // Custom system prompt for this message (null = reset)
   appendSystemPrompt: z.string().nullable().optional(), // Append to system prompt for this message (null = reset)
   allowedTools: z.array(z.string()).nullable().optional(), // Allowed tools for this message (null = reset)
-  disallowedTools: z.array(z.string()).nullable().optional() // Disallowed tools for this message (null = reset)
+  disallowedTools: z.array(z.string()).nullable().optional(), // Disallowed tools for this message (null = reset)
+  delivery: z.enum(['steer', 'followUp']).optional(), // While the agent works: steer the running turn (default) or wait until it ends
+  modelScope: z.enum(['default', 'chat']).optional(), // 'chat' keeps the model change out of the OMP default model
+  sentAt: z.number().optional() // Sender clock in ms; tells a fresh message from a backlog replayed after a resume
 })
 
 export type MessageMeta = z.infer<typeof MessageMetaSchema>

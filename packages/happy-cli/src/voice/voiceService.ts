@@ -1,0 +1,483 @@
+import { randomUUID } from 'node:crypto';
+import { homedir } from 'node:os';
+import { z } from 'zod';
+import type { MessageMeta } from '@/api/types';
+import type { SpawnSessionOptions, SpawnSessionResult } from '@/modules/common/registerCommonHandlers';
+import type { OmpModelOption } from '@/omp/ompModels';
+import { logger } from '@/ui/logger';
+import type { ChatIndex } from './chatIndex';
+import type { HappyChat } from './happyChats';
+import type { RunToolCall } from './ompGateway';
+import {
+    CANDIDATE_LIMIT, resolveAnswer, routeTranscript, speakableTitle,
+    type RouterChat, type RouterDecision, type Target,
+} from './router';
+import { modelDisplayName, resolveSpokenModel } from './spokenModel';
+
+const DIALOG_TTL_MS = 2 * 60_000;
+const REPLY_POLL_MS = 5_000;
+/** The thread index is written shortly after a run ends. */
+const INDEX_SETTLE_MS = 750;
+const REPLY_GIVE_UP_MS = 12 * 60 * 60_000;
+const SPOKEN_REPLY_MODEL = 'anthropic/claude-haiku-5-5';
+const SHORT_REPLY_CHARS = 220;
+
+/** A decision that is carried out once the user has heard it and not objected. */
+type Executable = Extract<RouterDecision, { action: 'send' | 'new_chat' | 'fork' | 'switch_model' }>;
+
+interface Dialog {
+    id: string;
+    transcript: string;
+    said: string;
+    /** Null when a question was asked and there is nothing to carry out yet. */
+    decision: Executable | null;
+    at: number;
+}
+
+interface AwaitedReply {
+    happySessionId: string;
+    name: string;
+    message: string;
+    sentAt: number;
+    questionAnnounced: string | null;
+}
+
+export interface VoiceEvent {
+    id: string;
+    kind: 'reply' | 'question' | 'failed';
+    happySessionId: string;
+    name: string;
+    /** What to say when nothing else is playing, or when the user asks for it. */
+    say: string;
+}
+
+export interface TurnResult {
+    transcript: string;
+    say: string;
+    /**
+     * confirm: carry out `dialogId` unless the user objects.
+     * commit: carry out `dialogId` now, because the user already agreed.
+     * listen: a question was asked.
+     * done: nothing more.
+     */
+    next: 'confirm' | 'commit' | 'listen' | 'done';
+    dialogId?: string;
+    happySessionId?: string;
+}
+
+export interface VoiceServiceDeps {
+    listChats: () => Promise<HappyChat[]>;
+    /** The shared, long-lived index reader. Null when this machine has no thread index. */
+    index: () => Promise<ChatIndex | null>;
+    runToolCall: RunToolCall;
+    listModels: () => Promise<OmpModelOption[]>;
+    spawn: (options: SpawnSessionOptions) => Promise<SpawnSessionResult>;
+    resume: (happySessionId: string) => Promise<SpawnSessionResult>;
+    send: (chat: Pick<HappyChat, 'happySessionId' | 'key'>, text: string, meta: MessageMeta) => Promise<void>;
+    setModel: (chat: HappyChat, model: string, makeDefault: boolean) => Promise<void>;
+    isBusy: (happySessionId: string) => boolean;
+    now?: () => number;
+}
+
+const spokenReplySchema = z.object({ spoken: z.string() });
+
+/** Turns transcripts into chat actions and collects the replies to them. */
+export class VoiceService {
+    private dialog: Dialog | null = null;
+    /** Chat the last voice action went to. Newer typing in another chat takes over. */
+    private lastTarget: { ompSessionId: string; at: number } | null = null;
+    private readonly awaited = new Map<string, AwaitedReply>();
+    private readonly unheard = new Map<string, VoiceEvent>();
+    private readonly listeners = new Set<() => void>();
+    private pollTimer: NodeJS.Timeout | undefined;
+    private readonly now: () => number;
+
+    constructor(private readonly deps: VoiceServiceDeps) {
+        this.now = deps.now ?? Date.now;
+    }
+
+    /** Words worth hinting to the transcriber. */
+    async keywords(): Promise<string[]> {
+        const { chats } = await this.loadChats();
+        return ['OMP', 'fork', ...chats.map((chat) => speakableTitle(chat.title))].slice(0, 12);
+    }
+
+    async handleTranscript(transcript: string, answering?: string): Promise<TurnResult> {
+        if (!transcript) return { transcript, say: "I didn't catch that.", next: 'done' };
+        const { chats, happyByOmpId, index } = await this.loadChats();
+        const currentChatId = this.currentChatId(chats);
+        const dialog = this.dialog;
+        this.dialog = null;
+        if (dialog && dialog.id === answering && this.now() - dialog.at < DIALOG_TTL_MS) {
+            const answer = await resolveAnswer({
+                original: dialog.transcript, said: dialog.said, answer: transcript, chats, currentChatId, now: this.now(),
+            }, this.deps.runToolCall);
+            switch (answer.outcome) {
+                case 'cancel':
+                    return { transcript, say: 'Dropped.', next: 'done' };
+                case 'accept':
+                    if (dialog.decision) {
+                        this.dialog = dialog;
+                        return { transcript, say: '', next: 'commit', dialogId: dialog.id };
+                    }
+                    break;
+                case 'chat':
+                    return await this.present(transcript, retarget(dialog, answer.target), happyByOmpId, dialog.transcript);
+                case 'new_chat':
+                    return await this.present(transcript, {
+                        action: 'new_chat', message: messageOf(dialog), model: modelOf(dialog), name: null,
+                    }, happyByOmpId, dialog.transcript);
+                case 'other':
+                    // A question such as "Which model?" is answered by adding to the original request.
+                    if (!dialog.decision) transcript = `${dialog.transcript} ${transcript}`;
+                    break;
+            }
+        }
+        const decision = await routeTranscript({
+            transcript,
+            chats,
+            currentChatId,
+            now: this.now(),
+            search: (keywords, limit) => (index?.search(keywords, { limit: limit * 4 }) ?? [])
+                .filter((chat) => happyByOmpId.has(chat.ompSessionId))
+                .slice(0, limit),
+        }, this.deps.runToolCall);
+        return await this.present(transcript, decision, happyByOmpId, transcript, index);
+    }
+
+    /** Carries out a confirmed decision. Returns what went wrong in words, or null. */
+    async commit(dialogId: string): Promise<{ error: string | null; happySessionId?: string }> {
+        const dialog = this.dialog;
+        if (!dialog?.decision || dialog.id !== dialogId) return { error: 'That message has expired. Please say it again.' };
+        this.dialog = null;
+        try {
+            return { error: null, happySessionId: await this.execute(dialog.decision) };
+        } catch (error) {
+            logger.debug('[voice] Could not carry out the decision', error);
+            return { error: `Not sent. ${error instanceof Error ? error.message : String(error)}` };
+        }
+    }
+
+    events(): VoiceEvent[] {
+        return [...this.unheard.values()];
+    }
+
+    /** Resolves when there is an event the caller has not seen, or after the timeout. */
+    async waitForEvents(known: readonly string[], timeoutMs: number): Promise<VoiceEvent[]> {
+        const hasNew = (): boolean => this.events().some((event) => !known.includes(event.id));
+        if (hasNew()) return this.events();
+        const { promise, resolve } = Promise.withResolvers<void>();
+        const timer = setTimeout(resolve, timeoutMs);
+        const listener = (): void => {
+            if (hasNew()) resolve();
+        };
+        this.listeners.add(listener);
+        await promise;
+        clearTimeout(timer);
+        this.listeners.delete(listener);
+        return this.events();
+    }
+
+    markHeard(eventId: string): void {
+        for (const [happySessionId, event] of this.unheard) {
+            if (event.id === eventId) this.unheard.delete(happySessionId);
+        }
+    }
+
+    /** Called when a chat process reports that its run ended. */
+    onRunFinished(happySessionId: string): void {
+        if (!this.awaited.has(happySessionId)) return;
+        setTimeout(() => void this.collectReplies(), INDEX_SETTLE_MS).unref();
+    }
+
+    close(): void {
+        clearInterval(this.pollTimer);
+        this.pollTimer = undefined;
+    }
+
+    private async present(
+        transcript: string,
+        decision: RouterDecision,
+        happyByOmpId: Map<string, HappyChat>,
+        original: string,
+        index: ChatIndex | null = null,
+    ): Promise<TurnResult> {
+        const done = (say: string, target?: Target): TurnResult => (
+            { transcript, say, next: 'done', happySessionId: target && happyByOmpId.get(target.chatId)?.happySessionId }
+        );
+        const listen = (question: string): TurnResult => {
+            this.dialog = { id: randomUUID(), transcript: original, said: question, decision: null, at: this.now() };
+            return { transcript, say: question, next: 'listen', dialogId: this.dialog.id };
+        };
+        switch (decision.action) {
+            case 'cancel':
+                return done('Dropped.');
+            case 'ask':
+                return listen(decision.question);
+            case 'list_chats': {
+                const { chats } = await this.loadChats();
+                const names = chats.slice(0, 4).map((chat) => speakableTitle(chat.title));
+                return done(names.length > 0 ? `Your latest chats: ${names.join('. ')}.` : 'There are no chats yet.');
+            }
+            case 'go_to_chat':
+                this.lastTarget = { ompSessionId: decision.target.chatId, at: this.now() };
+                return done(`Now on ${decision.target.spokenName}.`, decision.target);
+            case 'read_reply':
+                return this.readReply(transcript, decision.target, happyByOmpId, index, listen, done);
+        }
+
+        let model: OmpModelOption | null = null;
+        if (decision.model) {
+            model = resolveSpokenModel(decision.model, await this.deps.listModels());
+            if (!model) return listen(`I can't find a model called ${decision.model}. Which model?`);
+        }
+        const chat = 'target' in decision ? happyByOmpId.get(decision.target.chatId) : undefined;
+        const busy = chat !== undefined && this.deps.isBusy(chat.happySessionId);
+        const said = describe(decision, model, busy);
+        this.dialog = {
+            id: randomUUID(),
+            transcript: original,
+            said,
+            decision: { ...decision, model: model?.key ?? null } as Executable,
+            at: this.now(),
+        };
+        return { transcript, say: said, next: 'confirm', dialogId: this.dialog.id, happySessionId: chat?.happySessionId };
+    }
+
+    private readReply(
+        transcript: string,
+        target: Target | null,
+        happyByOmpId: Map<string, HappyChat>,
+        index: ChatIndex | null,
+        listen: (question: string) => TurnResult,
+        done: (say: string, target?: Target) => TurnResult,
+    ): TurnResult {
+        const targetHappyId = target ? happyByOmpId.get(target.chatId)?.happySessionId : undefined;
+        const waiting = targetHappyId
+            ? [this.unheard.get(targetHappyId)].filter((event) => event !== undefined)
+            : this.events();
+        if (waiting.length > 1) {
+            return listen(`${waiting.length} replies: ${waiting.map((event) => event.name).join(', ')}. Which one?`);
+        }
+        const [event] = waiting;
+        if (event) {
+            this.markHeard(event.id);
+            const chat = [...happyByOmpId.values()].find((item) => item.happySessionId === event.happySessionId);
+            if (chat) this.lastTarget = { ompSessionId: chat.ompSessionId, at: this.now() };
+            return { transcript, say: event.say, next: 'done', happySessionId: event.happySessionId };
+        }
+        if (!target) return done('No new replies.');
+        const last = index?.chatsById([target.chatId])[0]?.lastReply;
+        return done(last ? `${target.spokenName}: ${last.slice(0, 600)}` : `${target.spokenName} has no reply yet.`, target);
+    }
+
+    private async execute(decision: Executable): Promise<string> {
+        const chats = await this.deps.listChats();
+        const find = (target: Target): HappyChat => {
+            const chat = chats.find((item) => item.ompSessionId === target.chatId);
+            if (!chat) throw new Error(`${target.spokenName} is not available on this computer.`);
+            return chat;
+        };
+        switch (decision.action) {
+            case 'send': {
+                const chat = find(decision.target);
+                await this.wake(chat);
+                await this.deliver(chat, decision.target.spokenName, decision.message, {
+                    delivery: decision.urgent ? 'steer' : 'followUp',
+                    ...(decision.model ? { model: decision.model, modelScope: 'chat' as const } : {}),
+                });
+                this.lastTarget = { ompSessionId: chat.ompSessionId, at: this.now() };
+                return chat.happySessionId;
+            }
+            case 'switch_model': {
+                const chat = find(decision.target);
+                await this.wake(chat);
+                await this.deps.setModel(chat, decision.model, decision.makeDefault);
+                this.lastTarget = { ompSessionId: chat.ompSessionId, at: this.now() };
+                return chat.happySessionId;
+            }
+            case 'new_chat':
+                return await this.startChat(decision.name ?? 'New chat', decision.message, {
+                    directory: homedir(), agent: 'omp', ompModel: decision.model ?? undefined,
+                });
+            case 'fork': {
+                const source = find(decision.target);
+                const name = decision.name ?? undefined;
+                return await this.startChat(name ?? `Fork of ${decision.target.spokenName}`, decision.message, {
+                    directory: source.metadata.path,
+                    agent: 'omp',
+                    forkOmpSessionId: source.ompSessionId,
+                    // Without a spoken model the fork keeps the one the source chat is using.
+                    ompModel: decision.model ?? source.metadata.currentModelCode ?? undefined,
+                    parentSessionId: source.happySessionId,
+                    forkName: name,
+                });
+            }
+        }
+    }
+
+    private async startChat(name: string, message: string, options: SpawnSessionOptions): Promise<string> {
+        const result = await this.deps.spawn(options);
+        if (result.type !== 'success') {
+            throw new Error(result.type === 'error' ? result.errorMessage : 'The chat folder does not exist.');
+        }
+        const chat = await this.waitForChat(result.sessionId);
+        this.lastTarget = { ompSessionId: chat.ompSessionId, at: this.now() };
+        await this.deliver(chat, name, message, { delivery: 'followUp' });
+        return chat.happySessionId;
+    }
+
+    /** A new process publishes its OMP session id a moment after it registers. */
+    private async waitForChat(happySessionId: string): Promise<HappyChat> {
+        for (let attempt = 0; attempt < 30; attempt += 1) {
+            const chat = (await this.deps.listChats()).find((item) => item.happySessionId === happySessionId);
+            if (chat) return chat;
+            const { promise, resolve } = Promise.withResolvers<void>();
+            setTimeout(resolve, 500);
+            await promise;
+        }
+        throw new Error('The new chat did not start in time.');
+    }
+
+    private async wake(chat: HappyChat): Promise<void> {
+        if (chat.active) return;
+        const result = await this.deps.resume(chat.happySessionId);
+        if (result.type !== 'success') {
+            throw new Error(result.type === 'error' ? result.errorMessage : 'The chat could not be reopened.');
+        }
+    }
+
+    private async deliver(chat: HappyChat, name: string, message: string, meta: MessageMeta): Promise<void> {
+        if (!message) return;
+        const sentAt = this.now();
+        await this.deps.send(chat, message, { ...meta, sentAt });
+        // The newer message replaces an unheard reply and an older wait for the same chat.
+        this.unheard.delete(chat.happySessionId);
+        this.awaited.set(chat.happySessionId, { happySessionId: chat.happySessionId, name, message, sentAt, questionAnnounced: null });
+        this.pollTimer ??= setInterval(() => void this.collectReplies(), REPLY_POLL_MS).unref();
+    }
+
+    /** Looks for finished replies and blocking questions in the chats that owe one. */
+    async collectReplies(): Promise<void> {
+        try {
+            const index = await this.deps.index();
+            const chats = await this.deps.listChats();
+            for (const wait of this.awaited.values()) {
+                const chat = chats.find((item) => item.happySessionId === wait.happySessionId);
+                if (!chat || this.now() - wait.sentAt > REPLY_GIVE_UP_MS) {
+                    this.awaited.delete(wait.happySessionId);
+                    continue;
+                }
+                if (chat.waitingFor && chat.waitingFor !== wait.questionAnnounced) {
+                    wait.questionAnnounced = chat.waitingFor;
+                    this.publish(wait, 'question', `${wait.name} needs an answer: ${chat.waitingFor}`);
+                }
+                const reply = this.deps.isBusy(chat.happySessionId)
+                    ? null
+                    : index?.replyTo(chat.ompSessionId, wait.message, wait.sentAt) ?? null;
+                if (reply === null) continue;
+                this.awaited.delete(wait.happySessionId);
+                this.publish(wait, 'reply', `${wait.name}: ${await this.toSpeech(reply)}`);
+            }
+        } catch (error) {
+            logger.debug('[voice] Could not check for replies', error);
+        } finally {
+            if (this.awaited.size === 0) this.close();
+        }
+    }
+
+    private publish(wait: AwaitedReply, kind: VoiceEvent['kind'], say: string): void {
+        this.unheard.set(wait.happySessionId, { id: randomUUID(), kind, happySessionId: wait.happySessionId, name: wait.name, say });
+        for (const listener of this.listeners) listener();
+    }
+
+    private async toSpeech(reply: string): Promise<string> {
+        const plain = reply.replace(/```[\s\S]*?```/g, ' ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_`#>|]+/g, '').replace(/\s+/g, ' ').trim();
+        if (plain.length > 0 && plain.length <= SHORT_REPLY_CHARS) return plain;
+        try {
+            const raw = await this.deps.runToolCall({
+                model: SPOKEN_REPLY_MODEL,
+                system: 'Shorten an AI coding assistant\'s reply so it can be heard through headphones. Two or three plain sentences, at most 60 words. Lead with the result, then anything the listener must decide or do. Say what the reply says and add nothing. No code, file paths, links or lists.',
+                user: reply.slice(0, 12_000),
+                toolName: 'speak',
+                toolDescription: 'Records the spoken version.',
+                inputSchema: {
+                    type: 'object', additionalProperties: false, required: ['spoken'], properties: { spoken: { type: 'string' } },
+                },
+            });
+            return spokenReplySchema.parse(raw).spoken;
+        } catch (error) {
+            logger.debug('[voice] Could not shorten a reply', error);
+            return `${plain.slice(0, SHORT_REPLY_CHARS)}. The rest is in the chat.`;
+        }
+    }
+
+    private currentChatId(chats: RouterChat[]): string | null {
+        const latest = chats[0];
+        if (this.lastTarget && (!latest || this.lastTarget.at > latest.lastActiveAt)) return this.lastTarget.ompSessionId;
+        return latest?.ompSessionId ?? null;
+    }
+
+    private async loadChats(): Promise<{ chats: RouterChat[]; happyByOmpId: Map<string, HappyChat>; index: ChatIndex | null }> {
+        const [happyChats, index] = await Promise.all([this.deps.listChats(), this.deps.index()]);
+        const happyByOmpId = new Map(happyChats.map((chat) => [chat.ompSessionId, chat]));
+        const ompIdByHappyId = new Map(happyChats.map((chat) => [chat.happySessionId, chat.ompSessionId]));
+        const summaries = index?.chatsById([...happyByOmpId.keys()]) ?? [];
+        // A chat started by voice is indexed after its first reply. Until then it is described from its metadata.
+        const latest = this.lastTarget && !index?.has(this.lastTarget.ompSessionId)
+            ? happyByOmpId.get(this.lastTarget.ompSessionId)
+            : undefined;
+        if (latest && this.lastTarget) {
+            summaries.push({
+                ompSessionId: latest.ompSessionId,
+                title: latest.metadata.summary?.text ?? 'New chat',
+                lastActiveAt: this.lastTarget.at,
+                recentPrompts: [this.awaited.get(latest.happySessionId)?.message ?? ''].filter(Boolean),
+                lastReply: '',
+            });
+        }
+        const chats = summaries
+            .sort((a, b) => b.lastActiveAt - a.lastActiveAt)
+            .slice(0, CANDIDATE_LIMIT)
+            .map((summary): RouterChat => {
+                const chat = happyByOmpId.get(summary.ompSessionId);
+                return {
+                    ...summary,
+                    busy: chat !== undefined && this.deps.isBusy(chat.happySessionId),
+                    replyWaiting: chat !== undefined && this.unheard.has(chat.happySessionId),
+                    forkedFromId: chat?.metadata.parentSessionId ? ompIdByHappyId.get(chat.metadata.parentSessionId) : undefined,
+                };
+            });
+        return { chats, happyByOmpId, index };
+    }
+}
+
+function describe(decision: Executable, model: OmpModelOption | null, busy: boolean): string {
+    const withModel = model ? ` with ${modelDisplayName(model)}` : '';
+    switch (decision.action) {
+        case 'send': {
+            const wait = busy ? (decision.urgent ? ' Interrupting it.' : ' It is busy, so this waits its turn.') : '';
+            return `${decision.target.spokenName}${withModel}, sending.${wait}`;
+        }
+        case 'new_chat':
+            return `New chat${withModel}${decision.name ? `, ${decision.name}` : ''}.`;
+        case 'fork':
+            return `Forking ${decision.target.spokenName}${withModel}.${busy ? ' It is still working, so the fork misses the unfinished part.' : ''}`;
+        case 'switch_model':
+            return `${decision.target.spokenName}, switching to ${model ? modelDisplayName(model) : decision.model}${decision.makeDefault ? ' and making it your default' : ''}.`;
+    }
+}
+
+function retarget(dialog: Dialog, target: Target): Executable {
+    const { decision } = dialog;
+    if (decision && 'target' in decision) return { ...decision, target };
+    return { action: 'send', target, message: messageOf(dialog), urgent: false, model: modelOf(dialog) };
+}
+
+function messageOf(dialog: Dialog): string {
+    return dialog.decision && 'message' in dialog.decision ? dialog.decision.message : dialog.transcript;
+}
+
+function modelOf(dialog: Dialog): string | null {
+    return dialog.decision?.model ?? null;
+}

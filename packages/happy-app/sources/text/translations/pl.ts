@@ -663,6 +663,31 @@ export const pl: TranslationStructure = {
         overwrite: 'Nadpisz',
     },
 
+    headsetVoice: {
+        // Headset voice settings screen
+        title: 'Głos przez słuchawki',
+        subtitle: 'Przytrzymaj przycisk słuchawek, aby mówić do czatu',
+        enable: 'Sterowanie głosem',
+        footer: 'Przytrzymaj trzonek AirPods lub przycisk, którym słuchawki uruchamiają asystenta głosowego. Mów po sygnale i zrób pauzę, aby zakończyć.',
+        tryIt: 'Wypróbuj teraz',
+        computer: 'Komputer',
+        noComputer: 'Żaden komputer nie jest online.',
+        stem: 'Trzonek AirPods do głosu',
+        stemFooter: 'Drugi trzonek przełącza kontrolę hałasu.',
+        left: 'Lewy',
+        right: 'Prawy',
+        status: 'Stan',
+        connected: 'Połączono',
+        connecting: 'Łączenie',
+        notConnected: 'Nie połączono',
+        microphone: 'Mikrofon',
+        ready: 'Gotowy',
+        off: 'Wyłączony',
+        noTranscription: 'Głos jest włączony, ale ten komputer nie ma klucza OpenAI do zamiany mowy na tekst.',
+        permissionNeeded: 'Happy potrzebuje uprawnień do mikrofonu i urządzeń w pobliżu.',
+        openSettings: 'Otwórz ustawienia',
+    },
+
     settingsVoice: {
         // Voice settings screen
         languageTitle: 'Język',

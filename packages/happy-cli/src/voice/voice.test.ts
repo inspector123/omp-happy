@@ -1,0 +1,273 @@
+import { randomBytes } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Metadata } from '@/api/types';
+import type { OmpModelOption } from '@/omp/ompModels';
+import { ChatIndex } from './chatIndex';
+import type { HappyChat } from './happyChats';
+import { removeRoutingWords, routeTranscript, speakableTitle, type RouterChat } from './router';
+import { resolveSpokenModel } from './spokenModel';
+import { open, ReplayGuard, seal } from './voiceChannel';
+import { VoiceService, type VoiceServiceDeps } from './voiceService';
+
+const NOW = 1_800_000_000_000;
+const MINUTE = 60_000;
+
+const MODELS: OmpModelOption[] = [
+    { key: 'anthropic/claude-opus-4-8', name: '', description: 'Claude Opus 4.8' },
+    { key: 'anthropic/claude-opus-5-5', name: '', description: 'Claude Opus 5.5' },
+    { key: 'anthropic/claude-opus-5-5-20261101', name: '', description: 'Claude Opus 5.5' },
+    { key: 'openai-codex/gpt-6.2-sol', name: '', description: 'GPT-6.2 Sol' },
+    { key: 'openai-codex/gpt-6-astra', name: '', description: 'GPT-6 Astra' },
+];
+
+/** The router's tool output with everything empty, for tests that set a few fields. */
+function raw(fields: Record<string, unknown>): Record<string, unknown> {
+    return {
+        subject: null, follows_current: 'no', stands_alone: false, fits: [], tie: false, question: null, action: 'message',
+        named_chat: null, routing_words: null, model: null, make_default: false, name: null, spoken_name: null, urgent: false, search: null,
+        ...fields,
+    };
+}
+
+function chat(id: string, minutesAgo: number): RouterChat {
+    return { ompSessionId: id, title: `Chat ${id}`, lastActiveAt: NOW - minutesAgo * MINUTE, recentPrompts: [], lastReply: '' };
+}
+
+async function route(fields: Record<string, unknown>, chats: RouterChat[], transcript = 'do the thing') {
+    return await routeTranscript({ transcript, chats, currentChatId: chats[0]?.ompSessionId ?? null, now: NOW }, async () => raw(fields));
+}
+
+describe('voice routing policy', () => {
+    it('keeps an unclear message in a chat used minutes ago but not in an idle one', async () => {
+        expect(await route({ follows_current: 'maybe', subject: 'layout', stands_alone: true }, [chat('a', 3)])).toMatchObject({ action: 'send', target: { chatId: 'a' } });
+        expect(await route({ follows_current: 'maybe', subject: 'layout', stands_alone: true }, [chat('a', 45)])).toMatchObject({ action: 'new_chat' });
+    });
+
+    it('asks before continuing a long-idle chat with a message that has no subject', async () => {
+        expect(await route({ follows_current: 'yes' }, [chat('a', 300)])).toMatchObject({ action: 'ask', offerNew: true, options: [{ chatId: 'a' }] });
+    });
+
+    it('follows a named chat even when the current chat also fits', async () => {
+        expect(await route({ follows_current: 'yes', named_chat: 'chat2', fits: ['chat1', 'chat2'] }, [chat('a', 1), chat('b', 90)]))
+            .toMatchObject({ action: 'send', target: { chatId: 'b' } });
+    });
+
+    it('asks again once when the model leaves out a required field', async () => {
+        const run = vi.fn().mockResolvedValueOnce({ subject: 'x' }).mockResolvedValueOnce(raw({ follows_current: 'yes' }));
+        const decision = await routeTranscript({ transcript: 'go on', chats: [chat('a', 1)], currentChatId: 'a', now: NOW }, run);
+        expect(decision).toMatchObject({ action: 'send', message: 'go on' });
+        expect(run).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe('message text', () => {
+    it('removes only the routing phrase and leaves the rest as spoken', () => {
+        expect(removeRoutingWords('Fork this with Opus and try a darker layout.', 'fork this with Opus')).toBe('try a darker layout.');
+        expect(removeRoutingWords('Make it blue, in the metronome chat', 'in the metronome chat')).toBe('Make it blue,');
+        expect(removeRoutingWords('Android and iOS builds fail', null)).toBe('Android and iOS builds fail');
+        expect(removeRoutingWords('Sort by date', 'in the other chat')).toBe('Sort by date');
+    });
+
+    it('drops tags and emoji from titles that are read aloud', () => {
+        expect(speakableTitle('📱 AG: Control Antigravity from Happy')).toBe('Control Antigravity from Happy');
+        expect(speakableTitle('Fork: GTA VI Mods')).toBe('GTA VI Mods');
+    });
+});
+
+describe('spoken model names', () => {
+    it.each([
+        ['Opus', 'anthropic/claude-opus-5-5'],
+        ['opus four point eight', 'anthropic/claude-opus-4-8'],
+        ['Claude Opus 5.5', 'anthropic/claude-opus-5-5'],
+        ['GPT 6 Astra', 'openai-codex/gpt-6-astra'],
+        ['gpt', 'openai-codex/gpt-6.2-sol'],
+    ])('%s', (spoken, key) => {
+        expect(resolveSpokenModel(spoken, MODELS)?.key).toBe(key);
+    });
+
+    it('does not guess a model that is not in the catalog', () => {
+        expect(resolveSpokenModel('Opus 9', MODELS)).toBeNull();
+        expect(resolveSpokenModel('Llama', MODELS)).toBeNull();
+    });
+});
+
+describe('phone channel', () => {
+    it('round-trips a header and binary body and rejects tampering, other keys and reflection', () => {
+        const key = randomBytes(32);
+        const sealed = seal(key, 'request', { type: 'turn' }, Buffer.from([0, 255, 1]));
+        expect(open(key, 'request', sealed)).toEqual({ header: { type: 'turn' }, body: Buffer.from([0, 255, 1]) });
+        expect(() => open(key, 'response', sealed)).toThrow();
+        expect(() => open(randomBytes(32), 'request', sealed)).toThrow();
+        sealed[20] ^= 1;
+        expect(() => open(key, 'request', sealed)).toThrow();
+    });
+
+    it('accepts a request once and only near its send time', () => {
+        const guard = new ReplayGuard();
+        expect(guard.accept('a', NOW, NOW)).toBe(true);
+        expect(guard.accept('a', NOW, NOW)).toBe(false);
+        expect(guard.accept('b', NOW - 10 * MINUTE, NOW)).toBe(false);
+    });
+});
+
+describe('voice service', () => {
+    let folder: string;
+    let db: DatabaseSync;
+    let index: ChatIndex;
+    let deps: { [K in keyof VoiceServiceDeps]: VoiceServiceDeps[K] } & { send: ReturnType<typeof vi.fn>; spawn: ReturnType<typeof vi.fn>; resume: ReturnType<typeof vi.fn> };
+    let chats: HappyChat[];
+    let now: number;
+
+    const happyChat = (id: string, active = true): HappyChat => ({
+        happySessionId: `happy-${id}`, ompSessionId: id, active, waitingFor: null,
+        metadata: { path: '/work', ompSessionId: id, currentModelCode: 'anthropic/claude-opus-4-8' } as unknown as Metadata,
+        key: { encryptionKey: new Uint8Array(32), encryptionVariant: 'dataKey' },
+    });
+    const addTurn = (sid: number, seq: number, at: number, text: string, reply: string): void => {
+        db.prepare('INSERT INTO turns VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)').run(sid, seq, at, at + 1000, 'user', text, reply, '', '', '');
+        db.prepare('UPDATE sessions SET updated_at = ? WHERE sid = ?').run(at + 1000, sid);
+    };
+    const addChat = (sid: number, id: string, title: string): void => {
+        db.prepare("INSERT INTO sessions (sid, file, id, title, created_at, updated_at) VALUES (?, ?, ?, ?, 0, 0)").run(sid, id, id, title);
+    };
+
+    beforeEach(async () => {
+        folder = mkdtempSync(join(tmpdir(), 'voice-test-'));
+        const file = join(folder, 'threads.db');
+        db = new DatabaseSync(file);
+        db.exec(`
+            CREATE TABLE sessions (sid INTEGER PRIMARY KEY, file TEXT, id TEXT, root_id TEXT DEFAULT '', agent TEXT DEFAULT '', parent TEXT DEFAULT '',
+                title TEXT, created_at INTEGER, updated_at INTEGER, missing INTEGER DEFAULT 0);
+            CREATE TABLE turns (id INTEGER PRIMARY KEY, session_sid INTEGER, seq INTEGER, started_at INTEGER, ended_at INTEGER, origin TEXT,
+                user_text TEXT, reply TEXT, narration TEXT, tools TEXT, tool_count INTEGER, model TEXT);
+            CREATE TABLE private_threads (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
+        `);
+        addChat(1, 'a', 'Metronome');
+        addChat(2, 'b', 'BMW brakes');
+        addTurn(1, 1, NOW - 2 * MINUTE, 'make a metronome', 'Done.');
+        addTurn(2, 1, NOW - 30 * MINUTE, 'brakes?', 'Pads and rotors.');
+        const opened = await ChatIndex.open(file);
+        if (!opened) throw new Error('index did not open');
+        index = opened;
+        chats = [happyChat('a'), happyChat('b')];
+        now = NOW;
+        deps = {
+            listChats: async () => chats,
+            index: async () => index,
+            runToolCall: vi.fn(async () => raw({ follows_current: 'yes' })),
+            listModels: async () => MODELS,
+            spawn: vi.fn(async () => {
+                chats.push(happyChat('new'));
+                return { type: 'success' as const, sessionId: 'happy-new' };
+            }),
+            resume: vi.fn(async () => ({ type: 'success' as const, sessionId: 'happy-a' })),
+            send: vi.fn(async () => {}),
+            setModel: vi.fn(async () => {}),
+            isBusy: () => false,
+            now: () => now,
+        };
+    });
+
+    afterEach(() => {
+        index.close();
+        db.close();
+        rmSync(folder, { recursive: true, force: true });
+    });
+
+    it('sends nothing until the confirmation is committed, and only once', async () => {
+        const service = new VoiceService(deps);
+        const turn = await service.handleTranscript('make it louder');
+        expect(turn).toMatchObject({ next: 'confirm', say: 'Metronome, sending.' });
+        expect(deps.send).not.toHaveBeenCalled();
+        expect(await service.commit(turn.dialogId!)).toEqual({ error: null, happySessionId: 'happy-a' });
+        expect(deps.send.mock.calls[0].slice(1)).toEqual(['make it louder', { delivery: 'followUp', sentAt: NOW }]);
+        expect((await service.commit(turn.dialogId!)).error).toMatch(/expired/);
+        expect(deps.send).toHaveBeenCalledTimes(1);
+        service.close();
+    });
+
+    it('moves the original message when the user corrects the chat', async () => {
+        const service = new VoiceService(deps);
+        const turn = await service.handleTranscript('how much do they cost');
+        deps.runToolCall = vi.fn(async () => ({ outcome: 'chat', chat: 'chat2', spoken_name: 'BMW brakes' }));
+        const corrected = await service.handleTranscript('no, the BMW one', turn.dialogId);
+        expect(corrected).toMatchObject({ next: 'confirm', say: 'BMW brakes, sending.' });
+        await service.commit(corrected.dialogId!);
+        expect(deps.send).toHaveBeenCalledTimes(1);
+        expect(deps.send.mock.calls[0][0].happySessionId).toBe('happy-b');
+        expect(deps.send.mock.calls[0][1]).toBe('how much do they cost');
+        service.close();
+    });
+
+    it('reopens a closed chat before sending', async () => {
+        chats[0].active = false;
+        const service = new VoiceService(deps);
+        const turn = await service.handleTranscript('go on');
+        await service.commit(turn.dialogId!);
+        expect(deps.resume).toHaveBeenCalledWith('happy-a');
+        expect(deps.resume.mock.invocationCallOrder[0]).toBeLessThan(deps.send.mock.invocationCallOrder[0]);
+        service.close();
+    });
+
+    it('forks on the source model unless another one is named', async () => {
+        const service = new VoiceService(deps);
+        deps.runToolCall = vi.fn(async () => raw({ action: 'fork', routing_words: 'Fork this' }));
+        const plain = await service.handleTranscript('Fork this');
+        await service.commit(plain.dialogId!);
+        expect(deps.spawn.mock.calls[0][0]).toMatchObject({ forkOmpSessionId: 'a', ompModel: 'anthropic/claude-opus-4-8', parentSessionId: 'happy-a' });
+        expect(deps.send).not.toHaveBeenCalled();
+        service.close();
+    });
+
+    it('can go back from a fork that has not replied yet', async () => {
+        const service = new VoiceService(deps);
+        deps.spawn = vi.fn(async () => {
+            const fork = happyChat('new');
+            fork.metadata = { ...fork.metadata, parentSessionId: 'happy-a' };
+            chats.push(fork);
+            return { type: 'success' as const, sessionId: 'happy-new' };
+        });
+        deps.runToolCall = vi.fn(async () => raw({ action: 'fork', routing_words: 'Fork this' }));
+        await service.commit((await service.handleTranscript('Fork this')).dialogId!);
+        const route = vi.fn(async (_request: { user: string }) => raw({ action: 'go_to_chat', named_chat: 'chat2' }));
+        deps.runToolCall = route;
+        expect(await service.handleTranscript('go back to the original')).toMatchObject({ next: 'done', happySessionId: 'happy-a' });
+        expect(route.mock.calls[0][0].user).toContain('<chat1 (CURRENT, forked from chat2)>');
+        service.close();
+    });
+
+    it('announces the reply to the voice message, not an earlier one, and forgets it once heard', async () => {
+        const service = new VoiceService(deps);
+        const turn = await service.handleTranscript('make it louder');
+        await service.commit(turn.dialogId!);
+        addTurn(1, 2, NOW - 1500, 'something typed before', 'Old reply.');
+        await service.collectReplies();
+        expect(service.events()).toEqual([]);
+        addTurn(1, 3, NOW + 5000, 'make it louder', 'It is louder now.');
+        const waiting = service.waitForEvents([], 5000);
+        await service.collectReplies();
+        const [event] = await waiting;
+        expect(event).toMatchObject({ kind: 'reply', name: 'Metronome', say: 'Metronome: It is louder now.' });
+        service.markHeard(event.id);
+        expect(service.events()).toEqual([]);
+        service.close();
+    });
+
+    it('offers forked chats and hides subagent runs', async () => {
+        db.exec("UPDATE sessions SET parent = 'b' WHERE id = 'a'");
+        expect(index.recentChats({ limit: 5, asOf: NOW }).map((item) => item.ompSessionId)).toEqual(['a', 'b']);
+        db.exec("UPDATE sessions SET agent = 'scout' WHERE id = 'a'");
+        expect(index.recentChats({ limit: 5, asOf: NOW }).map((item) => item.ompSessionId)).toEqual(['b']);
+    });
+
+    it('leaves private chats out of the choices', async () => {
+        db.prepare('INSERT INTO private_threads VALUES (?, ?)').run('a', NOW);
+        const service = new VoiceService(deps);
+        expect(await service.handleTranscript('go on')).toMatchObject({ say: 'BMW brakes, sending.' });
+        service.close();
+    });
+});

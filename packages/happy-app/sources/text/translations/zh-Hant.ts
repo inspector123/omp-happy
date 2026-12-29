@@ -647,6 +647,31 @@ export const zhHant: TranslationStructure = {
         overwrite: '覆蓋',
     },
 
+    headsetVoice: {
+        // Headset voice settings screen
+        title: '耳機語音',
+        subtitle: '長按耳機控制鍵與聊天對話',
+        enable: '語音控制',
+        footer: '長按 AirPods 耳機柄，或耳機用來喚起語音助理的按鍵。聽到提示音後說話，停頓即結束。',
+        tryIt: '立即試用',
+        computer: '電腦',
+        noComputer: '沒有在線的電腦。',
+        stem: '用於語音的 AirPods 耳機柄',
+        stemFooter: '另一側耳機柄用於切換降噪模式。',
+        left: '左',
+        right: '右',
+        status: '狀態',
+        connected: '已連線',
+        connecting: '正在連線',
+        notConnected: '未連線',
+        microphone: '麥克風',
+        ready: '就緒',
+        off: '關閉',
+        noTranscription: '語音已開啟，但這台電腦沒有用於語音轉文字的 OpenAI 金鑰。',
+        permissionNeeded: 'Happy 需要麥克風和附近裝置權限。',
+        openSettings: '打開設定',
+    },
+
     settingsVoice: {
         // Voice settings screen
         languageTitle: '語言',

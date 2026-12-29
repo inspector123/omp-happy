@@ -648,6 +648,31 @@ export const ja: TranslationStructure = {
         overwrite: '上書き',
     },
 
+    headsetVoice: {
+        // Headset voice settings screen
+        title: 'ヘッドセット音声',
+        subtitle: 'ヘッドセットを長押ししてチャットに話しかけます',
+        enable: '音声操作',
+        footer: 'AirPodsの軸、またはヘッドセットの音声アシスタント用ボタンを長押しします。音が鳴ったら話し、間を空けると終了します。',
+        tryIt: '今すぐ試す',
+        computer: 'コンピューター',
+        noComputer: 'オンラインのコンピューターがありません。',
+        stem: '音声に使うAirPodsの軸',
+        stemFooter: 'もう一方の軸でノイズコントロールを切り替えます。',
+        left: '左',
+        right: '右',
+        status: '状態',
+        connected: '接続済み',
+        connecting: '接続中',
+        notConnected: '未接続',
+        microphone: 'マイク',
+        ready: '準備完了',
+        off: 'オフ',
+        noTranscription: '音声はオンですが、このコンピューターには音声を文字にするためのOpenAIキーがありません。',
+        permissionNeeded: 'Happyにはマイクと付近のデバイスの権限が必要です。',
+        openSettings: '設定を開く',
+    },
+
     settingsVoice: {
         // Voice settings screen
         languageTitle: '言語',

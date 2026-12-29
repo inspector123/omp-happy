@@ -647,6 +647,31 @@ export const es: TranslationStructure = {
         overwrite: 'Sobrescribir',
     },
 
+    headsetVoice: {
+        // Headset voice settings screen
+        title: 'Voz con auriculares',
+        subtitle: 'Mantén pulsado el control de tus auriculares para hablar con un chat',
+        enable: 'Control por voz',
+        footer: 'Mantén pulsado el tallo de los AirPods o el control que tus auriculares usan para el asistente de voz. Habla después del tono y haz una pausa para terminar.',
+        tryIt: 'Probar ahora',
+        computer: 'Ordenador',
+        noComputer: 'No hay ningún ordenador en línea.',
+        stem: 'Tallo de los AirPods para la voz',
+        stemFooter: 'El otro tallo cambia el control de ruido.',
+        left: 'Izquierdo',
+        right: 'Derecho',
+        status: 'Estado',
+        connected: 'Conectado',
+        connecting: 'Conectando',
+        notConnected: 'No conectado',
+        microphone: 'Micrófono',
+        ready: 'Listo',
+        off: 'Desactivado',
+        noTranscription: 'La voz está activada, pero este ordenador no tiene una clave de OpenAI para convertir voz en texto.',
+        permissionNeeded: 'Happy necesita los permisos de micrófono y dispositivos cercanos.',
+        openSettings: 'Abrir ajustes',
+    },
+
     settingsVoice: {
         // Voice settings screen
         languageTitle: 'Idioma',

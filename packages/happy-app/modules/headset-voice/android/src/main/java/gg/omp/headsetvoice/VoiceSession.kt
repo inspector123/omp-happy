@@ -1,0 +1,146 @@
+package gg.omp.headsetvoice
+
+import android.os.Build
+import android.util.Log
+import androidx.annotation.RequiresApi
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/** Runs spoken conversations and announces replies, one thing at a time. */
+@RequiresApi(Build.VERSION_CODES.S)
+internal class VoiceSession(
+  private val audio: VoiceAudio,
+  private val channel: () -> VoiceChannel?,
+  private val onError: (String?) -> Unit,
+  private val whileAwake: (block: () -> Unit) -> Unit,
+) {
+  private enum class Phase { IDLE, RECORDING, THINKING, SPEAKING }
+
+  private val executor = Executors.newSingleThreadScheduledExecutor { Thread(it, "voice-session") }
+  @Volatile private var phase = Phase.IDLE
+  @Volatile private var held = false
+  /** Replies that were announced with a chime and wait for "read it". */
+  private val announced = mutableSetOf<String>()
+
+  /** Starts a message, ends the one being spoken, or cuts off speech to answer it. */
+  fun onHold() {
+    when (phase) {
+      Phase.IDLE -> {
+        if (audio.isInCall) return
+        phase = Phase.THINKING
+        executor.execute { guarded { converse() } }
+      }
+      Phase.RECORDING -> audio.finishRecording()
+      Phase.SPEAKING -> {
+        held = true
+        audio.stopSpeaking()
+      }
+      Phase.THINKING -> Unit
+    }
+  }
+
+  fun announce(event: VoiceEvent) {
+    executor.execute { guarded { deliver(event) } }
+  }
+
+  /** Forgets earlier chimes, so waiting replies are announced again when the headset returns. */
+  fun onHeadsetReturned() {
+    executor.execute { announced.clear() }
+  }
+
+  fun release() {
+    executor.shutdownNow()
+    audio.release()
+  }
+
+  private fun guarded(block: () -> Unit) = whileAwake {
+    try {
+      block()
+      onError(null)
+    } catch (error: Exception) {
+      Log.w(TAG, "Voice session failed", error)
+      onError(error.message)
+      runCatching {
+        audio.begin(withMicrophone = false)
+        audio.play(VoiceAudio.Tone.FAILED)
+        say(if (error is WorkstationUnreachable) "I can't reach your workstation." else "That didn't work. ${error.message.orEmpty()}")
+      }
+    } finally {
+      audio.end()
+      phase = Phase.IDLE
+    }
+  }
+
+  private fun converse() {
+    val channel = channel() ?: throw IllegalStateException("Voice is not set up. Open Happy.")
+    audio.begin(withMicrophone = true)
+    phase = Phase.RECORDING
+    var recording = audio.record(START_TIMEOUT_MS, readyTone = true) ?: return
+    var answering: String? = null
+    while (true) {
+      phase = Phase.THINKING
+      val result = channel.turn(recording, answering)
+      say(result.say)
+      val dialogId = result.dialogId
+      if (result.next == "done" || dialogId == null) return
+      if (result.next == "commit") return commit(channel, dialogId)
+      // A question waits for an answer. A confirmation only leaves a moment to object.
+      val isQuestion = result.next == "listen"
+      val listen = isQuestion || held
+      held = false
+      phase = Phase.RECORDING
+      val answer = audio.record(if (listen) START_TIMEOUT_MS else OBJECTION_MS, readyTone = listen)
+      if (answer == null) {
+        // Holding during a confirmation and then saying nothing drops the message.
+        if (listen) return
+        return commit(channel, dialogId)
+      }
+      recording = answer
+      answering = dialogId
+    }
+  }
+
+  private fun commit(channel: VoiceChannel, dialogId: String) {
+    phase = Phase.THINKING
+    // Reopening a chat can take several seconds, so let the video go on meanwhile.
+    audio.end()
+    val error = channel.commit(dialogId)
+    if (error != null) throw IllegalStateException(error)
+    audio.play(VoiceAudio.Tone.SENT)
+  }
+
+  private fun deliver(event: VoiceEvent) {
+    if (event.id in announced) return
+    if (audio.isInCall) {
+      executor.schedule({ guarded { deliver(event) } }, CALL_RETRY_S, TimeUnit.SECONDS)
+      return
+    }
+    announced += event.id
+    if (audio.isOtherAudioPlaying) {
+      audio.play(if (event.kind == "question") VoiceAudio.Tone.QUESTION else VoiceAudio.Tone.REPLY)
+      return
+    }
+    audio.begin(withMicrophone = false)
+    audio.play(if (event.kind == "question") VoiceAudio.Tone.QUESTION else VoiceAudio.Tone.REPLY)
+    held = false
+    say(event.say)
+    channel()?.markHeard(event.id)
+    // A hold during the reply cuts it off to answer.
+    if (held) {
+      held = false
+      converse()
+    }
+  }
+
+  private fun say(text: String) {
+    phase = Phase.SPEAKING
+    audio.speak(text)
+  }
+
+  companion object {
+    private const val TAG = "HeadsetVoice"
+    private const val START_TIMEOUT_MS = 7_000L
+    private const val OBJECTION_MS = 2_500L
+    private const val CALL_RETRY_S = 30L
+  }
+}

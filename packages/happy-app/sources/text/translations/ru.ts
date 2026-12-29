@@ -663,6 +663,31 @@ export const ru: TranslationStructure = {
         overwrite: 'Перезаписать',
     },
 
+    headsetVoice: {
+        // Headset voice settings screen
+        title: 'Голос через гарнитуру',
+        subtitle: 'Удерживайте кнопку гарнитуры, чтобы говорить с чатом',
+        enable: 'Голосовое управление',
+        footer: 'Удерживайте ножку AirPods или кнопку, которая вызывает голосового помощника на гарнитуре. Говорите после сигнала и сделайте паузу, чтобы закончить.',
+        tryIt: 'Попробовать',
+        computer: 'Компьютер',
+        noComputer: 'Нет компьютеров в сети.',
+        stem: 'Ножка AirPods для голоса',
+        stemFooter: 'Другая ножка переключает режим шума.',
+        left: 'Левая',
+        right: 'Правая',
+        status: 'Состояние',
+        connected: 'Подключено',
+        connecting: 'Подключение',
+        notConnected: 'Не подключено',
+        microphone: 'Микрофон',
+        ready: 'Готов',
+        off: 'Выключен',
+        noTranscription: 'Голос включён, но на этом компьютере нет ключа OpenAI для распознавания речи.',
+        permissionNeeded: 'Happy нужны разрешения на микрофон и устройства поблизости.',
+        openSettings: 'Открыть настройки',
+    },
+
     settingsVoice: {
         // Voice settings screen
         languageTitle: 'Язык',

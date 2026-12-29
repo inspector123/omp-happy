@@ -19,7 +19,8 @@ export function startDaemonControlServer({
   spawnSession,
   requestShutdown,
   onHappySessionWebhook,
-  onSessionTitle
+  onSessionTitle,
+  onRunState
 }: {
   getChildren: () => TrackedSession[];
   stopSession: (sessionId: string) => boolean;
@@ -27,6 +28,7 @@ export function startDaemonControlServer({
   requestShutdown: () => void;
   onHappySessionWebhook: (sessionId: string, metadata: Metadata, encryption?: SessionEncryptionData) => void;
   onSessionTitle: (hostPid: number, title: string) => void;
+  onRunState: (hostPid: number, running: boolean) => void;
 }): Promise<{ port: number; stop: () => Promise<void> }> {
   return new Promise((resolve) => {
     const app = fastify({
@@ -98,6 +100,23 @@ export function startDaemonControlServer({
       const { hostPid, title } = request.body;
       logger.debug(`[CONTROL SERVER] Session title update for PID ${hostPid}: ${title}`);
       onSessionTitle(hostPid, title);
+      return { status: 'ok' as const };
+    });
+
+    typed.post('/session-run-state', {
+      schema: {
+        body: z.object({
+          hostPid: z.number(),
+          running: z.boolean(),
+        }),
+        response: {
+          200: z.object({
+            status: z.literal('ok')
+          })
+        }
+      }
+    }, async (request) => {
+      onRunState(request.body.hostPid, request.body.running);
       return { status: 'ok' as const };
     });
 

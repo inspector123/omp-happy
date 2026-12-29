@@ -24,6 +24,7 @@ import { join } from 'path';
 import { projectPath } from '@/projectPath';
 import { getTmuxUtilities, isTmuxAvailable, parseTmuxSessionIdentifier, formatTmuxSessionIdentifier } from '@/utils/tmux';
 import { buildHerdrPaneEnv, closeHerdrWorkspaceForPane, ensureHerdrOmpShim, ensureHerdrServerRunning, isHerdrAvailable, renameHerdrWorkspaceForPane, spawnInHerdr } from '@/utils/herdr';
+import { VoiceControl } from '@/voice/voiceControl';
 import { expandEnvironmentVariables } from '@/utils/expandEnvVars';
 import { detectCLIAvailability } from '@/utils/detectCLI';
 import { buildResumeLaunch } from '@/resume/handleResumeCommand';
@@ -181,6 +182,9 @@ export async function startDaemon(): Promise<void> {
     if (Object.keys(persisted).length > 0) {
       logger.debug(`[DAEMON RUN] Loaded ${Object.keys(persisted).length} persisted sessions from disk`);
     }
+
+    // Headset voice control. Created once the machine connection exists.
+    let voiceControl: VoiceControl | null = null;
 
     // Session spawning awaiter system
     const pidToAwaiter = new Map<number, (session: TrackedSession) => void>();
@@ -907,6 +911,7 @@ export async function startDaemon(): Promise<void> {
     // Handle child process exit — preserve session data for resume
     const onChildExited = (pid: number) => {
       const session = pidToTrackedSession.get(pid);
+      if (session?.happySessionId) voiceControl?.onSessionExit(session.happySessionId);
       if (session?.herdrPaneId) {
         // herdr restores every saved workspace on server start and re-runs
         // the pane command, which would resurrect this dead session as a
@@ -929,7 +934,11 @@ export async function startDaemon(): Promise<void> {
       spawnSession,
       requestShutdown: () => requestShutdown('happy-cli'),
       onHappySessionWebhook,
-      onSessionTitle: renameHerdrWorkspaceForPid
+      onSessionTitle: renameHerdrWorkspaceForPid,
+      onRunState: (hostPid, running) => {
+        const happySessionId = pidToTrackedSession.get(hostPid)?.happySessionId;
+        if (happySessionId) voiceControl?.onRunState(happySessionId, running);
+      }
     });
 
     // Write initial daemon state (no lock needed for state file)
@@ -981,12 +990,25 @@ export async function startDaemon(): Promise<void> {
     // Create realtime machine session
     const apiMachine = api.machineSyncClient(machine);
 
+    const voice = new VoiceControl({
+      token: credentials.token,
+      keyFor: (happySessionId) => findTrackedSessionById(happySessionId)?.encryption,
+      spawn: spawnSession,
+      resume: resumeSession,
+      callSessionRpc: (happySessionId, key, method, params) => apiMachine.callSessionRpc(happySessionId, key, method, params),
+    });
+    voiceControl = voice;
+
     // Set RPC handlers
     apiMachine.setRPCHandlers({
       spawnSession,
       resumeSession,
       stopSession,
-      requestShutdown: () => requestShutdown('happy-app')
+      requestShutdown: () => requestShutdown('happy-app'),
+      voiceSetup: () => voice.setup()
+    });
+    voice.startIfConfigured().catch((error) => {
+      logger.debug('[DAEMON RUN] Voice control did not start', error);
     });
 
     // Connect to server
@@ -1122,6 +1144,7 @@ export async function startDaemon(): Promise<void> {
       await new Promise(resolve => setTimeout(resolve, 100));
 
       apiMachine.shutdown();
+      await voice.stop();
       await stopControlServer();
       await cleanupDaemonState();
       await stopCaffeinate();

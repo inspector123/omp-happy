@@ -645,6 +645,31 @@ export const it: TranslationStructure = {
         overwrite: 'Sovrascrivi',
     },
 
+    headsetVoice: {
+        // Headset voice settings screen
+        title: 'Voce con le cuffie',
+        subtitle: 'Tieni premuto il comando delle cuffie per parlare con una chat',
+        enable: 'Controllo vocale',
+        footer: 'Tieni premuto lo stelo degli AirPods o il comando che le cuffie usano per l\'assistente vocale. Parla dopo il tono e fai una pausa per finire.',
+        tryIt: 'Prova ora',
+        computer: 'Computer',
+        noComputer: 'Nessun computer è online.',
+        stem: 'Stelo degli AirPods per la voce',
+        stemFooter: 'L\'altro stelo cambia il controllo del rumore.',
+        left: 'Sinistro',
+        right: 'Destro',
+        status: 'Stato',
+        connected: 'Connesso',
+        connecting: 'Connessione in corso',
+        notConnected: 'Non connesso',
+        microphone: 'Microfono',
+        ready: 'Pronto',
+        off: 'Disattivato',
+        noTranscription: 'La voce è attiva, ma questo computer non ha una chiave OpenAI per trascrivere il parlato.',
+        permissionNeeded: 'Happy ha bisogno dei permessi per microfono e dispositivi nelle vicinanze.',
+        openSettings: 'Apri impostazioni',
+    },
+
     settingsVoice: {
         // Voice settings screen
         languageTitle: 'Lingua',

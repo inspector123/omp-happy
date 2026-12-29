@@ -1,0 +1,41 @@
+/**
+ * Talks to the running voice server the way the phone does, with typed text or a recording.
+ *
+ *   HAPPY_HOME_DIR=~/.omp-happy pnpm exec tsx src/voice/evals/phone.ts say "new chat, what is two plus two"
+ *   ... phone.ts audio <file.ogg>
+ *   ... phone.ts commit <dialogId>
+ *   ... phone.ts answer <dialogId> "no, the metronome one"
+ *   ... phone.ts events
+ */
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { open, seal } from '../voiceChannel';
+import { readVoiceConfig } from '../voiceConfig';
+
+const config = readVoiceConfig();
+if (!config) throw new Error('Voice control is not set up. Turn it on in the phone app first.');
+const key = Buffer.from(config.key, 'base64');
+const [command, first = '', second = ''] = process.argv.slice(2);
+
+const requests: Record<string, () => { header: Record<string, unknown>; body?: Buffer }> = {
+    hello: () => ({ header: { type: 'hello' } }),
+    say: () => ({ header: { type: 'turn', text: first } }),
+    audio: () => ({ header: { type: 'turn' }, body: readFileSync(first) }),
+    answer: () => ({ header: { type: 'turn', text: second, answering: first } }),
+    commit: () => ({ header: { type: 'commit', dialogId: first } }),
+    events: () => ({ header: { type: 'events', known: [] } }),
+    heard: () => ({ header: { type: 'heard', eventId: first } }),
+};
+
+const build = requests[command];
+if (!build) throw new Error(`Unknown command. Use one of: ${Object.keys(requests).join(', ')}`);
+const { header, body } = build();
+const startedAt = Date.now();
+const response = await fetch(`http://127.0.0.1:${config.port}/`, {
+    method: 'POST',
+    body: new Uint8Array(seal(key, 'request', { id: randomUUID(), sentAt: Date.now(), ...header }, body)),
+});
+if (!response.ok) throw new Error(`Voice server answered ${response.status}`);
+const answer = open(key, 'response', Buffer.from(await response.arrayBuffer()));
+console.log(JSON.stringify(answer.header, null, 2));
+console.log(`${Date.now() - startedAt} ms`);

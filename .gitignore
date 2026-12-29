@@ -80,3 +80,6 @@ happy-workspaces/
 
 # third party tools
 .supervibe/
+
+# Local Expo modules: Gradle output
+/packages/happy-app/modules/*/android/build

@@ -144,6 +144,12 @@ export default function RootLayout() {
                 }}
             />
             <Stack.Screen
+                name="settings/headset"
+                options={{
+                    headerTitle: t('headsetVoice.title'),
+                }}
+            />
+            <Stack.Screen
                 name="settings/usage"
                 options={{
                     headerTitle: t('settings.usage'),

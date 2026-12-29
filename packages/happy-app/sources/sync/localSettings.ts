@@ -16,6 +16,7 @@ export const LocalSettingsSchema = z.object({
     verboseLogging: z.boolean().describe('Log all network requests and responses'),
     zenMode: z.boolean().describe('Hide all sidebars and non-essential UI for focused work'),
     hiddenFolderPaths: z.array(z.string()).describe('Exact folder paths hidden in this app'),
+    headsetVoice: z.object({ machineId: z.string(), stem: z.enum(['left', 'right']) }).nullable().describe('Headset voice control on this phone, or null when it is off'),
     // CLI version acknowledgments - keyed by machineId
     acknowledgedCliVersions: z.record(z.string(), z.string()).describe('Acknowledged CLI versions per machine'),
 });
@@ -44,6 +45,7 @@ export const localSettingsDefaults: LocalSettings = {
     verboseLogging: false,
     zenMode: false,
     hiddenFolderPaths: [],
+    headsetVoice: null,
     acknowledgedCliVersions: {},
 };
 Object.freeze(localSettingsDefaults);

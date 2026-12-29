@@ -95,7 +95,8 @@ The relevant paths are:
 | `packages/happy-cli/src/index.ts` | Internal `omp` and `omp attach` command dispatch. |
 | `packages/happy-cli/src/omp/runOmp.ts` | Relay session, PTY, socket server, event translation, and cleanup. |
 | `packages/happy-cli/scripts/omp-happy-bridge.mjs` | Pi extension loaded inside native OMP. |
-| `packages/happy-cli/scripts/omp-session-irc.ts` | Pi extension giving OMP sessions an agent-to-agent IRC channel across processes and machines. The CLI loads it beside the bridge for every spawned session; set `OMP_HAPPY_SESSION_IRC=0` to disable. |
+| `packages/happy-cli/src/voice/` | Headset voice control: transcription, routing to a chat, and spoken replies. |
+| `packages/happy-app/modules/headset-voice/` | Android service that catches headset holds, records, and speaks. |
 | `packages/happy-cli/scripts/omp-happy-config.overlay.yml` | Forces a fresh OMP transcript unless an explicit resume is requested. |
 | `scripts/omp-daemon.sh` | Convenience script for phone-initiated sessions. |
 | `packages/happy-cli/src/daemon/run.ts` | Remote process creation and herdr/tmux integration. |
@@ -103,6 +104,38 @@ The relevant paths are:
 | `packages/happy-cli/src/utils/tmux.ts` | Tmux session/window creation and target formatting (fallback). |
 | `packages/happy-app/sources/sync/reducer/reducer.ts` | Reduces synchronized events into app state. |
 | `packages/happy-app/sources/components/tools/knownTools.tsx` | Renders known OMP tool payloads in the app. |
+
+## Headset voice
+
+Hold a headset control, speak after the tone, and the message goes to the matching OMP chat. Android 12 or newer. AirPods also need a phone whose Bluetooth stack accepts their control channel (Android 17, or a Pixel on a 2026 Android 16 update).
+
+Turn it on in the app under Settings, Headset Voice. That starts the voice server inside the Happy daemon on port 40010 and hands the phone its encryption key through the existing encrypted connection. The phone tries the computer's home network address first, then its Tailscale address.
+
+Transcription uses OpenAI `gpt-transcribe`. Put an API key in `~/.omp-happy/openai.key`, or set `openaiKeyFile` in `~/.omp-happy/voice.json` to a file that contains an `OPENAI_API_KEY=` line. Routing uses the models OMP is logged in to; `HAPPY_VOICE_ROUTER_MODEL` picks another one.
+
+| Say | Result |
+|---|---|
+| "The tap tempo is still jumpy" | Goes to the chat about it, or continues the current one |
+| "New chat, look up brake pads" | Starts a chat |
+| "Fork this with Opus and try a darker layout" | Forks, on the same model unless one is named |
+| "Switch to Haiku" | Changes this chat's model. "Make it my default" also changes OMP's default |
+| "Go back to the original" | Returns to the chat a fork came from |
+| "Read it", "What did the brakes chat say?" | Reads a reply |
+| "What's open?" | Lists the latest chats |
+
+Each choice is spoken before it is sent. Say "no" or name another chat within the next 2.5 seconds to change it. A chat that is working gets the message when its run ends, unless you ask to interrupt it. Replies to voice messages are read aloud when nothing is playing; otherwise a chime plays and "read it" fetches them.
+
+- AirPods accept one controlling app, so LibrePods and CAPod must be disconnected.
+- After a phone restart, open Happy once. Android withholds the microphone from a service that started in the background.
+- If another assistant opens on a Bose or similar headset, clear its "Open by default" setting and choose Happy the next time Android asks.
+
+Test without a phone, from `packages/happy-cli`:
+
+```bash
+HAPPY_HOME_DIR=~/.omp-happy pnpm exec tsx src/voice/evals/phone.ts say "new chat, what is two plus two"
+pnpm exec tsx src/voice/evals/phrases.ts            # spoken commands
+pnpm exec tsx src/voice/evals/replay.ts --days 30   # your own past prompts
+```
 
 ## Prerequisites
 

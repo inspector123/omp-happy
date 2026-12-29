@@ -1,0 +1,15 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'gg.omp.headsetvoice'
+version = '1.0.0'
+
+android {
+  namespace "gg.omp.headsetvoice"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+}

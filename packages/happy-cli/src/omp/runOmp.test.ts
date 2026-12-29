@@ -101,6 +101,7 @@ const mocks = vi.hoisted(() => {
     mockSetupOfflineReconnection: vi.fn(),
     mockNotifyDaemonSessionStarted: vi.fn(async () => ({ error: null })),
     mockNotifyDaemonSessionTitle: vi.fn(async () => ({ error: null })),
+    mockNotifyDaemonRunState: vi.fn(async () => ({ error: null })),
     mockRegisterKillSessionHandler: vi.fn((_manager: unknown, handler: () => Promise<void>) => {
       killSessionHandler = handler;
     }),
@@ -165,6 +166,7 @@ vi.mock('@/claude/registerKillSessionHandler', () => ({
 vi.mock('@/daemon/controlClient', () => ({
   notifyDaemonSessionStarted: mocks.mockNotifyDaemonSessionStarted,
   notifyDaemonSessionTitle: mocks.mockNotifyDaemonSessionTitle,
+  notifyDaemonRunState: mocks.mockNotifyDaemonRunState,
 }));
 
 vi.mock('@/daemon/run', () => ({
@@ -2261,6 +2263,40 @@ describe('runOmp', () => {
         value: originalSetRawMode,
       });
     }
+  });
+
+  it('delivers voice messages right after a resume, after the running turn, and without changing the default model', async () => {
+    vi.useFakeTimers();
+    const runPromise = runOmp({ credentials, extraArgs: ['--resume', 'omp-session-tag'] });
+    await settleMicrotasks();
+    mocks.emitBridgeFrame({ type: 'ready', protocolVersion: 1, sessionId: 'omp-voice' });
+    await vi.advanceTimersByTimeAsync(1);
+    mocks.mockBridgeSocket.write.mockClear();
+    mocks.mockPersistOmpDefaultModel.mockClear();
+    const written = (): string[] => mocks.mockBridgeSocket.write.mock.calls.map(([line]) => line as string);
+
+    const handler = mocks.getUserMessageHandler();
+    await handler?.({ content: { text: 'spoken after the resume' }, meta: { sentAt: Date.now(), delivery: 'followUp' } });
+    await vi.advanceTimersByTimeAsync(800);
+    expect(written()).toEqual(['{"type":"prompt","text":"spoken after the resume","images":[]}\n']);
+
+    mocks.emitBridgeFrame({ type: 'agent_event', event: { type: 'agent_start' } });
+    expect(mocks.mockNotifyDaemonRunState).toHaveBeenLastCalledWith(process.pid, true);
+    mocks.mockBridgeSocket.write.mockClear();
+    await handler?.({
+      content: { text: 'spoken while busy' },
+      meta: { sentAt: Date.now(), delivery: 'followUp', model: 'anthropic/claude-opus-5-5', modelScope: 'chat' },
+    });
+    expect(written()).toEqual([
+      '{"type":"set_model","spec":"anthropic/claude-opus-5-5"}\n',
+      '{"type":"prompt","text":"spoken while busy","deliverAs":"followUp","images":[]}\n',
+    ]);
+    expect(mocks.mockPersistOmpDefaultModel).not.toHaveBeenCalled();
+
+    mocks.emitBridgeFrame({ type: 'agent_event', event: { type: 'agent_end' } });
+    child.emitExit(0);
+    await vi.advanceTimersByTimeAsync(200);
+    await runPromise;
   });
 
   it('waits for the OMP bridge before reporting model selection success', async () => {

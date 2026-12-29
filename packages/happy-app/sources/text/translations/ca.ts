@@ -647,6 +647,31 @@ export const ca: TranslationStructure = {
         overwrite: 'Sobreescriure',
     },
 
+    headsetVoice: {
+        // Headset voice settings screen
+        title: 'Veu amb auriculars',
+        subtitle: 'Mantén premut el control dels auriculars per parlar amb un xat',
+        enable: 'Control per veu',
+        footer: 'Mantén premuda la tija dels AirPods o el control que els auriculars fan servir per a l\'assistent de veu. Parla després del to i fes una pausa per acabar.',
+        tryIt: 'Prova-ho ara',
+        computer: 'Ordinador',
+        noComputer: 'No hi ha cap ordinador en línia.',
+        stem: 'Tija dels AirPods per a la veu',
+        stemFooter: 'L\'altra tija canvia el control de soroll.',
+        left: 'Esquerra',
+        right: 'Dreta',
+        status: 'Estat',
+        connected: 'Connectat',
+        connecting: 'Connectant',
+        notConnected: 'No connectat',
+        microphone: 'Micròfon',
+        ready: 'A punt',
+        off: 'Desactivat',
+        noTranscription: 'La veu està activada, però aquest ordinador no té una clau d\'OpenAI per convertir veu en text.',
+        permissionNeeded: 'Happy necessita els permisos de micròfon i dispositius propers.',
+        openSettings: 'Obre la configuració',
+    },
+
     settingsVoice: {
         // Voice settings screen
         languageTitle: 'Idioma',

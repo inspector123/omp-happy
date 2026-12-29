@@ -30,6 +30,8 @@ import {
 } from '@/codex/codexThreadFork';
 import { registerOmpModelsHandler } from '@/omp/registerOmpModelsHandler';
 import { registerOmpUsageHandler } from '@/omp/registerOmpUsageHandler';
+import type { SessionKey } from '@/voice/happyChats';
+import type { VoiceSetup } from '@/voice/voiceControl';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -91,6 +93,7 @@ interface DaemonToServerEvents {
 }
 
 type MachineRpcHandlers = {
+    voiceSetup?: () => Promise<VoiceSetup>;
     spawnSession: (options: SpawnSessionOptions) => Promise<SpawnSessionResult>;
     resumeSession?: (sessionId: string, options?: { model?: string; permissionMode?: string }) => Promise<SpawnSessionResult>;
     stopSession: (sessionId: string) => boolean;
@@ -144,9 +147,14 @@ export class ApiMachineClient {
         spawnSession,
         resumeSession,
         stopSession,
-        requestShutdown
+        requestShutdown,
+        voiceSetup
     }: MachineRpcHandlers) {
         this.resumeSessionHandler = resumeSession ?? null;
+
+        if (voiceSetup) {
+            this.rpcHandlerManager.registerHandler('voice-setup', voiceSetup);
+        }
 
         // Register spawn session handler
         this.rpcHandlerManager.registerHandler('spawn-happy-session', async (params: any) => {
@@ -396,6 +404,18 @@ export class ApiMachineClient {
                 throw new Error('Metadata version mismatch'); // Triggers retry
             }
         });
+    }
+
+    /** Calls an RPC of one of the user's sessions, the way the phone app does. */
+    async callSessionRpc(sessionId: string, key: SessionKey, method: string, params: unknown): Promise<unknown> {
+        const answer = await this.socket.timeout(30_000).emitWithAck('rpc-call', {
+            method: `${sessionId}:${method}`,
+            params: encodeBase64(encrypt(key.encryptionKey, key.encryptionVariant, params)),
+        });
+        if (!answer.ok) {
+            throw new Error(answer.error ?? `${method} failed`);
+        }
+        return decrypt(key.encryptionKey, key.encryptionVariant, decodeBase64(answer.result));
     }
 
     /**

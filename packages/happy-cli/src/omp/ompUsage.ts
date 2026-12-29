@@ -294,7 +294,7 @@ export function resolveOmpBinary(env: NodeJS.ProcessEnv = process.env, home: str
     return 'omp';
 }
 
-function augmentedPathEnv(env: NodeJS.ProcessEnv, home: string): NodeJS.ProcessEnv {
+export function augmentedPathEnv(env: NodeJS.ProcessEnv, home: string): NodeJS.ProcessEnv {
     const bunBin = join(home, '.bun', 'bin');
     const localBin = join(home, '.local', 'bin');
     const parts = (env.PATH ?? '').split(':').filter(Boolean);

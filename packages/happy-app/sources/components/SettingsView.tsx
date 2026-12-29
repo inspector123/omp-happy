@@ -28,6 +28,7 @@ import { disconnectService } from '@/sync/apiServices';
 import { useProfile } from '@/sync/storage';
 import { getDisplayName, getAvatarUrl, getBio } from '@/sync/profile';
 import { Avatar } from '@/components/Avatar';
+import { isHeadsetVoiceSupported } from '@/headsetVoice/headsetVoice';
 import { t } from '@/text';
 
 // The generated route union does not include newly added file routes until Expo regenerates it.
@@ -384,6 +385,14 @@ export const SettingsView = React.memo(function SettingsView() {
                     icon={<Ionicons name="mic-outline" size={29} color="#34C759" />}
                     onPress={() => router.push('/settings/voice')}
                 />
+                {isHeadsetVoiceSupported && (
+                    <Item
+                        title={t('headsetVoice.title')}
+                        subtitle={t('headsetVoice.subtitle')}
+                        icon={<Ionicons name="headset-outline" size={29} color="#34C759" />}
+                        onPress={() => router.push('/settings/headset' as any)}
+                    />
+                )}
                 <Item
                     title="Agent Defaults"
                     subtitle="Default model, effort, and permissions"

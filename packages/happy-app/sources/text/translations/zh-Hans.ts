@@ -648,6 +648,31 @@ export const zhHans: TranslationStructure = {
         overwrite: '覆盖',
     },
 
+    headsetVoice: {
+        // Headset voice settings screen
+        title: '耳机语音',
+        subtitle: '长按耳机控制键与聊天对话',
+        enable: '语音控制',
+        footer: '长按 AirPods 耳机柄，或耳机用来唤起语音助手的按键。听到提示音后说话，停顿即结束。',
+        tryIt: '立即试用',
+        computer: '电脑',
+        noComputer: '没有在线的电脑。',
+        stem: '用于语音的 AirPods 耳机柄',
+        stemFooter: '另一侧耳机柄用于切换降噪模式。',
+        left: '左',
+        right: '右',
+        status: '状态',
+        connected: '已连接',
+        connecting: '正在连接',
+        notConnected: '未连接',
+        microphone: '麦克风',
+        ready: '就绪',
+        off: '关闭',
+        noTranscription: '语音已开启，但这台电脑没有用于语音转文字的 OpenAI 密钥。',
+        permissionNeeded: 'Happy 需要麦克风和附近设备权限。',
+        openSettings: '打开设置',
+    },
+
     settingsVoice: {
         // Voice settings screen
         languageTitle: '语言',
