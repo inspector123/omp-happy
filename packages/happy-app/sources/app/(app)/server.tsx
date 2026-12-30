@@ -10,6 +10,7 @@ import { Modal } from '@/modal';
 import { layout } from '@/components/layout';
 import { t } from '@/text';
 import { getServerUrl, setServerUrl, validateServerUrl, getServerInfo } from '@/sync/serverConfig';
+import { apiSocket } from '@/sync/apiSocket';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 const stylesheet = StyleSheet.create((theme) => ({
@@ -142,6 +143,7 @@ export default function ServerConfigScreen() {
 
         if (confirmed) {
             setServerUrl(inputUrl);
+            apiSocket.updateEndpoint(getServerUrl());
         }
     };
 
@@ -154,6 +156,7 @@ export default function ServerConfigScreen() {
 
         if (confirmed) {
             setServerUrl(null);
+            apiSocket.updateEndpoint(getServerUrl());
             setInputUrl('');
         }
     };

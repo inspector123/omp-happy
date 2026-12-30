@@ -10,6 +10,7 @@ import * as Application from 'expo-application';
 import { useLocalSettingMutable, useSocketStatus } from '@/sync/storage';
 import { Modal } from '@/modal';
 import { sync } from '@/sync/sync';
+import { apiSocket } from '@/sync/apiSocket';
 import { getServerUrl, setServerUrl, validateServerUrl, getLogServerUrl, setLogServerUrl } from '@/sync/serverConfig';
 import { Switch } from '@/components/Switch';
 import { useUnistyles } from 'react-native-unistyles';
@@ -40,7 +41,8 @@ export default function DevScreen() {
             const validation = validateServerUrl(newUrl);
             if (validation.valid) {
                 setServerUrl(newUrl);
-                Modal.alert('Success', 'Server URL updated. Please restart the app for changes to take effect.');
+                apiSocket.updateEndpoint(getServerUrl());
+                Modal.alert('Success', 'Server URL updated.');
             } else {
                 Modal.alert('Invalid URL', validation.error || 'Please enter a valid URL');
             }

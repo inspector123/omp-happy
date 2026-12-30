@@ -279,6 +279,17 @@ class ApiSocket {
         }
     }
 
+    updateEndpoint(newEndpoint: string) {
+        if (this.config && this.config.endpoint !== newEndpoint) {
+            this.config.endpoint = newEndpoint;
+
+            if (this.socket) {
+                this.disconnect();
+                this.connect();
+            }
+        }
+    }
+
     //
     // Private Methods
     //
