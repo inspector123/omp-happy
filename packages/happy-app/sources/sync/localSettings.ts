@@ -19,6 +19,7 @@ export const LocalSettingsSchema = z.object({
     headsetVoice: z.object({ machineId: z.string(), stem: z.enum(['left', 'right']) }).nullable().describe('Headset voice control on this phone, or null when it is off'),
     // CLI version acknowledgments - keyed by machineId
     acknowledgedCliVersions: z.record(z.string(), z.string()).describe('Acknowledged CLI versions per machine'),
+    reasoningHiddenBySession: z.record(z.string(), z.boolean()).describe('Per-chat flag: hide reasoning/thinking blocks in that chat'),
 });
 
 //
@@ -47,6 +48,7 @@ export const localSettingsDefaults: LocalSettings = {
     hiddenFolderPaths: [],
     headsetVoice: null,
     acknowledgedCliVersions: {},
+    reasoningHiddenBySession: {},
 };
 Object.freeze(localSettingsDefaults);
 

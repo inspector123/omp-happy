@@ -9,7 +9,7 @@ import { Metadata } from "@/sync/storageTypes";
 import { ToolView } from "./tools/ToolView";
 import { AgentEvent } from "@/sync/typesRaw";
 import { sync } from '@/sync/sync';
-import { useIsMessageQueued, useIsQueuedMessageEditable, useSetting } from '@/sync/storage';
+import { useIsMessageQueued, useIsQueuedMessageEditable, useSetting, useLocalSetting } from '@/sync/storage';
 import { formatWorkDuration } from '@/hooks/useGroupedMessages';
 import { Option } from './markdown/MarkdownView';
 import { layout } from "./layout";
@@ -237,10 +237,12 @@ function AgentTextBlock(props: {
 }
 
 // Reasoning / thinking block. Hidden in upstream Happy; we render it (muted)
-// behind the `showReasoning` setting so omp's reasoning is visible.
+// behind the `showReasoning` setting so omp's reasoning is visible. A single
+// chat can also hide it via the per-session `reasoningHiddenBySession` flag.
 function AgentReasoningBlock(props: { message: AgentTextMessage; sessionId: string }) {
   const showReasoning = useSetting('showReasoning');
-  if (!showReasoning) {
+  const reasoningHiddenBySession = useLocalSetting('reasoningHiddenBySession');
+  if (!showReasoning || reasoningHiddenBySession[props.sessionId] === true) {
     return null;
   }
   return (

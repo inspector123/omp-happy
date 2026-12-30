@@ -23,7 +23,7 @@ import { applySuggestion } from './autocomplete/applySuggestion';
 import { GitStatusBadge, useHasMeaningfulGitStatus } from './GitStatusBadge';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { useRouter } from 'expo-router';
-import { useSetting, useSettingMutable } from '@/sync/storage';
+import { useSetting, useSettingMutable, useLocalSetting, storage } from '@/sync/storage';
 import { hackMode, hackModes } from '@/sync/modeHacks';
 import { Theme } from '@/theme';
 import { t } from '@/text';
@@ -851,6 +851,19 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
         setShowSettings(false);
     }, [props.onPermissionModeChange]);
 
+    // Per-chat "Hide thinking" toggle. Stored device-locally per session, so
+    // it is independent from the global showReasoning setting.
+    const reasoningHiddenBySession = useLocalSetting('reasoningHiddenBySession');
+    const reasoningHidden = props.sessionId ? reasoningHiddenBySession[props.sessionId] === true : false;
+    const handleReasoningHiddenChange = React.useCallback((value: boolean) => {
+        if (!props.sessionId) return;
+        hapticsLight();
+        const current = storage.getState().localSettings.reasoningHiddenBySession;
+        storage.getState().applyLocalSettings({
+            reasoningHiddenBySession: { ...current, [props.sessionId]: value },
+        });
+    }, [props.sessionId]);
+
     // Handle abort button press
     const handleAbortPress = React.useCallback(async () => {
         if (!props.onAbort) return;
@@ -1315,6 +1328,32 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
                                             </View>
                                         </>
                                     )}
+                                </View>
+                                {/* Hide thinking: per-chat override of the global showReasoning setting */}
+                                <View style={{
+                                    height: 1,
+                                    backgroundColor: theme.colors.divider,
+                                    marginHorizontal: 16
+                                }} />
+                                <View style={{
+                                    flexDirection: 'row',
+                                    alignItems: 'center',
+                                    paddingHorizontal: 16,
+                                    paddingVertical: 10,
+                                    gap: 12,
+                                }}>
+                                    <View style={{ flex: 1 }}>
+                                        <Text style={{ fontSize: 14, color: theme.colors.text, ...Typography.default() }}>
+                                            Hide thinking
+                                        </Text>
+                                        <Text style={{ fontSize: 11, color: theme.colors.textSecondary, ...Typography.default() }}>
+                                            Hide reasoning blocks in this chat
+                                        </Text>
+                                    </View>
+                                    <Switch
+                                        value={reasoningHidden}
+                                        onValueChange={handleReasoningHiddenChange}
+                                    />
                                 </View>
                                 {props.metadata?.flavor === 'omp' && (
                                     <>
