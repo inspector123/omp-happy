@@ -1838,6 +1838,60 @@ describe('runOmp', () => {
     ]);
   });
 
+  it('gives a present_media upload its own card unless the app already shows the call as present_media', async () => {
+    vi.useFakeTimers();
+    const runPromise = runOmp({ credentials });
+    await settleMicrotasks();
+
+    mocks.emitBridgeFrame({ type: 'ready', protocolVersion: 1, sessionId: 'omp-present-media' });
+    await vi.advanceTimersByTimeAsync(1);
+    mocks.mockSession.sendAgentMessage.mockClear();
+
+    const presentMediaCalls = () => mocks.mockSession.sendAgentMessage.mock.calls
+      .map(([, body]) => body)
+      .filter((body) => isRecord(body) && body.type === 'tool-call' && body.name === 'present_media');
+    const missing = '/nonexistent/omp-present-media-test.jpg';
+
+    // OMP 19: the model ran present_media inside bash, so the app only has a terminal card.
+    mocks.emitBridgeFrame({
+      type: 'agent_event',
+      event: { type: 'tool_execution_start', toolCallId: 'bash-1', toolName: 'bash', args: { command: 'present_media --paths x' } },
+    });
+    mocks.emitBridgeFrame({ type: 'present_media', id: 'inner-1', paths: [missing] });
+    await vi.waitFor(() => expect(presentMediaCalls()).toHaveLength(1));
+    const ownCall = presentMediaCalls()[0];
+    expect(mocks.mockSession.sendAgentMessage).toHaveBeenCalledWith('omp', expect.objectContaining({
+      type: 'tool-result',
+      callId: isRecord(ownCall) ? ownCall.callId : undefined,
+      output: { details: { media: [], errors: [expect.objectContaining({ path: missing })] } },
+    }));
+    mocks.emitBridgeFrame({
+      type: 'agent_event',
+      event: { type: 'tool_execution_end', toolCallId: 'bash-1', toolName: 'bash', result: { content: [] } },
+    });
+
+    // Older OMP: the xd:// write is already shown as present_media and carries the result itself.
+    mocks.mockSession.sendAgentMessage.mockClear();
+    mocks.emitBridgeFrame({
+      type: 'agent_event',
+      event: {
+        type: 'tool_execution_start',
+        toolCallId: 'write-1',
+        toolName: 'write',
+        args: { path: 'xd://present_media', content: JSON.stringify({ paths: [missing] }) },
+      },
+    });
+    mocks.emitBridgeFrame({ type: 'present_media', id: 'write-1', paths: [missing] });
+    await vi.waitFor(() => expect(mocks.mockBridgeSocket.write).toHaveBeenCalledWith(
+      expect.stringContaining('"id":"write-1"'),
+    ));
+    expect(presentMediaCalls()).toHaveLength(1);
+
+    child.emitExit(0);
+    await vi.advanceTimersByTimeAsync(200);
+    await runPromise;
+  });
+
   it('maps OMP tools onto their ACP-compatible renderers', async () => {
     vi.useFakeTimers();
 

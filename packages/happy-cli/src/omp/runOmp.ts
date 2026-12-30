@@ -913,6 +913,9 @@ export async function runOmp(opts: RunOmpOptions): Promise<void> {
   const liveDelegateBindings = new Set<DelegateTaskBinding>();
   const compactTodoCallIds = new Set<string>();
   const activeInteractiveBashCalls = new Set<string>();
+  // Root tool calls the app already shows as present_media (the xd:// write
+  // form). While one is open, its own result carries the uploaded files.
+  const openPresentMediaCalls = new Set<string>();
   let pendingPtyPrompt: PendingPtyPrompt | null = null;
   let ptyPromptScanBuffer = '';
   let ptyPromptTimer: NodeJS.Timeout | null = null;
@@ -1717,6 +1720,9 @@ export async function runOmp(opts: RunOmpOptions): Promise<void> {
           compactTodoCallIds.add(toolCallId);
           return;
         }
+        if (rawToolName === 'present_media') {
+          openPresentMediaCalls.add(toolCallId);
+        }
         if (rawToolName === 'bash') {
           activeInteractiveBashCalls.add(toolCallId);
           // PTY output and extension lifecycle events arrive on independent
@@ -1741,6 +1747,7 @@ export async function runOmp(opts: RunOmpOptions): Promise<void> {
         if (asString(event.toolName) === 'happy_ask') {
           return;
         }
+        openPresentMediaCalls.delete(toolCallId);
         const wasInteractiveBash = activeInteractiveBashCalls.delete(toolCallId);
         if (wasInteractiveBash && pendingPtyPrompt?.callId === toolCallId) {
           resolvePermissionCard(pendingPtyPrompt.id, 'No answer.');
@@ -1880,10 +1887,30 @@ export async function runOmp(opts: RunOmpOptions): Promise<void> {
       const paths = Array.isArray(frame.paths)
         ? frame.paths.filter((path): path is string => typeof path === 'string' && path.length > 0)
         : [];
+      // OMP 19 runs present_media as a shell or eval command, and subagent tool
+      // calls reach the app without results. In both cases the app would show
+      // no picture, so the upload gets a present_media card of its own.
+      const needsOwnCard = !source.primary || openPresentMediaCalls.size === 0;
       void presentMediaFiles(paths, (data, name) => session.uploadAttachment(data, name))
         .then((result) => {
           log(`Presented ${result.media.length} media file(s), ${result.errors.length} failed`);
           bridgeServer?.reply(source, { type: 'present_media_result', id: frame.id, ...result });
+          if (!needsOwnCard) return;
+          const callId = randomUUID();
+          session.sendAgentMessage('omp', {
+            type: 'tool-call',
+            name: 'present_media',
+            callId,
+            input: { paths },
+            id: randomUUID(),
+          });
+          session.sendAgentMessage('omp', {
+            type: 'tool-result',
+            callId,
+            output: { details: result },
+            id: randomUUID(),
+            isError: false,
+          });
         });
       return;
     }
