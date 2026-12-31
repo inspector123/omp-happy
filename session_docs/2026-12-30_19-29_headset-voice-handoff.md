@@ -4,9 +4,9 @@
 
 Hold an AirPods stem, speak, and the words go to the right OMP chat. Replies are read aloud. The user wants to run all of it without access to the phone's screen.
 
-## Where it stands (2026-12-30, 19:29)
+## Where it stands (2026-12-31, 09:44)
 
-Everything in use is committed and pushed to `main`. The phone has the build of commit `e94c900c` (installed 18:37). The service on this computer runs `be0cad46`, the latest code commit. The microphone change under "Open work" is set aside at the user's request and was never installed.
+Everything is committed and pushed to `main`. The phone has the build with the microphone change (installed 09:44). The service on this computer runs `be0cad46`.
 
 | What | State |
 |---|---|
@@ -21,28 +21,22 @@ Everything in use is committed and pushed to `main`. The phone has the build of 
 
 ## Open work
 
-### Microphone change: set aside, resume only if the user asks
+### Microphone change: installed, not tried in the car
 
-At 19:30 the user said he had disconnected hands-free calls and still had Android Auto, and asked to go back to the version from before this change. The phone already runs that version. Whether voice works that way is not known yet: ask him before resuming this.
+The user asked for it on 2026-12-31. The emulator recorded in `MODE_NORMAL` with the setting on and in `MODE_IN_COMMUNICATION` with it off, without a crash. Car detection and the sound path have not been seen working.
 
 Using a Bluetooth microphone makes Android report a phone call to every connected hands-free device. `VoiceAudio.begin(withMicrophone = true)` sets `MODE_IN_COMMUNICATION` and opens the headset's microphone, and AOSP `HeadsetService.phoneStateChanged` passes that on to all of them (`doForEachConnectedStateMachine`). The user sees a call each time while the phone is connected to Android Auto, and he reports that audio does not come through.
 
 The missing sound has no confirmed cause. Replies use `USAGE_ASSISTANT`, and Home Assistant has the same report for Android Auto (issue 5432 in `home-assistant/android`).
 
-Subagent `CarMicrophoneFix` was stopped before its first build (transcript: `history://CarMicrophoneFix`). Its unfinished, unbuilt changes to 19 files are in the git stash named "headset voice: phone microphone while a car is connected (unfinished, 2026-12-30)". Restore them with `git stash apply`. Its specification:
+Behavior:
 
 - Record with the phone's built-in microphone and stay in `MODE_NORMAL` when a car is connected, or when a new switch "Always use the phone's microphone" is on.
-- A car counts as connected when a hands-free device has the Bluetooth class car audio or hands-free, or when the provider `content://androidx.car.app.connection` reports `CarConnectionState` 1 or 2.
+- A car counts as connected when a hands-free device has the Bluetooth class car audio or hands-free, or when the provider `content://androidx.car.app.connection` reports `CarConnectionState` 2 (projection).
 - With a car connected, play tones and speech as `USAGE_MEDIA`, the path his music takes.
 - Settings row, translations in all 11 text files, one README sentence.
 
-Steps:
-
-1. Restore the stash and compare it with the specification above.
-2. Run `pnpm -s typecheck` in `packages/happy-app`. Build in `packages/happy-app/android` with `EXPO_PUBLIC_HAPPY_SERVER_URL=http://192.168.0.215:40004 ANDROID_HOME=$HOME/Android/Sdk ./gradlew assembleRelease --console=plain`. Run the emulator check from `rule://omp-happy-cli-dev`, section "Headset voice".
-3. Commit and push to `main`.
-4. Install when `adb devices -l` lists `Pixel_9_Pro`. The phone was out of reach at 19:29. Reconnect steps are in `rule://omp-companion-android-deploy`. Install with `adb -t <id> install -r packages/happy-app/android/app/build/outputs/apk/release/app-release.apk`. An install stops voice until the user opens Happy once, so tell him, and do not install while he has no access to the screen.
-5. Ask the user to try it with Android Auto. No call should appear, and replies should come out of the speakers. The emulator cannot test the detection or that sound path.
+Next: ask the user how it went with Android Auto. No call should appear, and replies should come out of the car's speakers. `adb logcat -s HeadsetVoice` shows "Recording with the phone's microphone (hands-free car)" or "(Android Auto)" when a car was detected. An older, identical copy of the change is still in the git stash.
 
 ### Voice choice
 
