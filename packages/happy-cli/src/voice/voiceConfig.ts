@@ -4,6 +4,8 @@ import { homedir, networkInterfaces } from 'node:os';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import { configuration } from '@/configuration';
+import { logger } from '@/ui/logger';
+import { savedRepliesSchema, type SavedReplies } from './voiceService';
 
 const DEFAULT_PORT = 40010;
 
@@ -18,6 +20,7 @@ const voiceConfigSchema = z.object({
 export type VoiceConfig = z.infer<typeof voiceConfigSchema>;
 
 const configFile = (): string => join(configuration.happyHomeDir, 'voice.json');
+const repliesFile = (): string => join(configuration.happyHomeDir, 'voice-replies.json');
 
 /** Null until the phone turns voice control on. The voice server stays off until then. */
 export function readVoiceConfig(): VoiceConfig | null {
@@ -29,10 +32,29 @@ export function ensureVoiceConfig(): VoiceConfig {
     const existing = readVoiceConfig();
     if (existing) return existing;
     const created: VoiceConfig = { key: randomBytes(32).toString('base64'), port: DEFAULT_PORT };
-    const partial = `${configFile()}.tmp`;
-    writeFileSync(partial, JSON.stringify(created, null, 2), { mode: 0o600 });
-    renameSync(partial, configFile());
+    writePrivateFile(configFile(), created);
     return created;
+}
+
+/** Answers that chats owe and answers nobody heard yet. Null when there are none from before. */
+export function loadReplies(): SavedReplies | null {
+    if (!existsSync(repliesFile())) return null;
+    try {
+        return savedRepliesSchema.parse(JSON.parse(readFileSync(repliesFile(), 'utf8')));
+    } catch (error) {
+        logger.debug('[voice] Could not read the saved replies', error);
+        return null;
+    }
+}
+
+export function saveReplies(saved: SavedReplies): void {
+    writePrivateFile(repliesFile(), saved);
+}
+
+function writePrivateFile(path: string, content: unknown): void {
+    const partial = `${path}.tmp`;
+    writeFileSync(partial, JSON.stringify(content, null, 2), { mode: 0o600 });
+    renameSync(partial, path);
 }
 
 /** Read on each use, so adding the key needs no restart. */

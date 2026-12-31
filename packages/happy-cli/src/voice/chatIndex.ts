@@ -18,6 +18,11 @@ export interface ChatSummary {
     lastReply: string;
 }
 
+export interface FinishedReply {
+    text: string;
+    endedAt: number;
+}
+
 export interface RecentChatOptions {
     limit: number;
     /** Only use what existed before this time. The replay test sets it to a past prompt's time. */
@@ -121,14 +126,25 @@ export class ChatIndex {
      * The chat's reply to a message sent at `sentAt`, or null while there is none.
      * A message sent during a run is stored inside that run's turn, so this
      * matches on the text and on the turn ending after the message was sent.
+     * Turns that ended after `endedBy` are left out.
      */
-    replyTo(ompSessionId: string, message: string, sentAt: number): string | null {
+    replyTo(ompSessionId: string, message: string, sentAt: number, endedBy: number): FinishedReply | null {
         const row = this.db.prepare(`
-            SELECT t.reply FROM turns t JOIN sessions s ON s.sid = t.session_sid
-            WHERE s.id = ? AND t.ended_at > ? AND instr(t.user_text, ?) > 0 AND t.reply <> ''
+            SELECT t.reply AS text, t.ended_at AS endedAt FROM turns t JOIN sessions s ON s.sid = t.session_sid
+            WHERE s.id = ? AND t.ended_at > ? AND t.ended_at <= ? AND instr(t.user_text, ?) > 0 AND t.reply <> ''
             ORDER BY t.seq DESC LIMIT 1
-        `).get(ompSessionId, sentAt, message.trim().slice(0, 80)) as unknown as { reply: string } | undefined;
-        return row?.reply ?? null;
+        `).get(ompSessionId, sentAt, endedBy, message.trim().slice(0, 80)) as unknown as FinishedReply | undefined;
+        return row ?? null;
+    }
+
+    /** The chat's newest reply. Turns that ended after `endedBy` are left out. */
+    lastReply(ompSessionId: string, endedBy: number): FinishedReply | null {
+        const row = this.db.prepare(`
+            SELECT t.reply AS text, t.ended_at AS endedAt FROM turns t JOIN sessions s ON s.sid = t.session_sid
+            WHERE s.id = ? AND t.origin = 'user' AND t.ended_at <= ? AND t.reply <> '' AND ${VISIBLE_SESSION}
+            ORDER BY t.seq DESC LIMIT 1
+        `).get(ompSessionId, endedBy) as unknown as FinishedReply | undefined;
+        return row ?? null;
     }
 
     private summarize(row: SessionRow, asOf: number): ChatSummary {

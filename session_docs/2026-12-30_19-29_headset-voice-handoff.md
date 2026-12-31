@@ -6,7 +6,7 @@ Hold an AirPods stem, speak, and the words go to the right OMP chat. Replies are
 
 ## Where it stands (2026-12-31, 09:44)
 
-Everything is committed and pushed to `main`. The phone has the build with the microphone change (installed 09:44). The service on this computer runs `be0cad46`.
+Everything is committed and pushed to `main`. The phone has the build with the microphone change (installed 09:44). The service on this computer runs the latest commit. Spoken replies are about 15 words since 2026-12-31.
 
 | What | State |
 |---|---|
@@ -53,7 +53,7 @@ Next: ask the user how it went with Android Auto. No call should appear, and rep
 
 - Switching between computers needs the screen or the notification button.
 - The notification buttons "Last response" and "Overview" are ignored while Happy is speaking (`VoiceSession.onCommand` returns unless the phase is `IDLE`).
-- Replies that have not been heard, and the list of chats that owe one, live in the daemon's memory. A daemon restart loses them.
+- Replies that have not been heard, and the list of chats that owe one, are kept in `~/.omp-happy/voice-replies.json` and survive a daemon restart. The phone shows no notification for a finished answer. The user asked for one on 2026-12-31 and took it back a minute later.
 - OMP ends a chat's question after 300 seconds.
 - The phrase test misses "Make the light on the metronome green" and "Try again" in most runs. The last run had 41 of 43 right.
 - The phone's log buffer is 256 KB, so `HeadsetVoice` lines disappear within minutes. Read them right after a try.

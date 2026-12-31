@@ -7,7 +7,7 @@ import { HappyChats, type SessionKey } from './happyChats';
 import { OmpGateway } from './ompGateway';
 import { Speaker } from './speech';
 import { transcribe } from './transcribe';
-import { ensureVoiceConfig, readOpenAiKey, readVoiceConfig, voiceServerUrls } from './voiceConfig';
+import { ensureVoiceConfig, loadReplies, readOpenAiKey, readVoiceConfig, saveReplies, voiceServerUrls } from './voiceConfig';
 import { startVoiceServer } from './voiceServer';
 import { VoiceService } from './voiceService';
 
@@ -55,6 +55,8 @@ export class VoiceControl {
                 await deps.callSessionRpc(chat.happySessionId, chat.key, 'permission', { id, approved: true, decision: 'approved', updatedInput: { answers } });
             },
             isBusy: (happySessionId) => this.busy.has(happySessionId),
+            loadReplies,
+            saveReplies,
         });
     }
 

@@ -17,7 +17,7 @@ import { Speaker, type Synthesize } from './speech';
 import { findPendingQuestion, type PendingQuestion } from './questions';
 import { resolveSpokenModel } from './spokenModel';
 import { open, ReplayGuard, seal } from './voiceChannel';
-import { VoiceService, type VoiceServiceDeps } from './voiceService';
+import { VoiceService, type SavedReplies, type VoiceServiceDeps } from './voiceService';
 
 const NOW = 1_800_000_000_000;
 const MINUTE = 60_000;
@@ -375,6 +375,70 @@ describe('voice service', () => {
         expect(await service.handleTranscript('play last message')).toMatchObject({ say: 'BMW brakes: Replace both rotors.', happySessionId: 'happy-b' });
         expect(deps.send).toHaveBeenCalledTimes(1);
         service.close();
+    });
+
+    it('announces an answer although a newer message already started the next run', async () => {
+        const busy = new Set<string>();
+        deps.isBusy = (id) => busy.has(id);
+        const service = new VoiceService(deps);
+        await service.commit((await service.handleTranscript('make it louder')).dialogId!);
+        now = NOW + 2000;
+        await service.commit((await service.handleTranscript('and add a light')).dialogId!);
+        addTurn(1, 2, NOW + 1000, 'make it louder', 'It is louder now.');
+        now = NOW + 3000;
+        service.onRunFinished('happy-a');
+        busy.add('happy-a');
+        // The index can hold the unfinished text of the run that just started.
+        addTurn(1, 3, NOW + 4000, 'and add a light', 'Checking the screen.');
+        now = NOW + 6000;
+        await service.collectReplies();
+        expect(service.events()).toMatchObject([{ say: 'Metronome: It is louder now.' }]);
+        expect(await service.replayLast()).toMatchObject({ say: 'Metronome: It is louder now. It is still working on your newer message.' });
+        db.prepare("UPDATE turns SET reply = 'The light is in.', ended_at = ? WHERE seq = 3").run(NOW + 9000);
+        now = NOW + 9500;
+        service.onRunFinished('happy-a');
+        busy.delete('happy-a');
+        await service.collectReplies();
+        expect(service.events()).toMatchObject([{ say: 'Metronome: The light is in.' }]);
+        service.close();
+    });
+
+    it('plays a newer answer than the one it announced last', async () => {
+        const service = new VoiceService(deps);
+        await service.commit((await service.handleTranscript('make it louder')).dialogId!);
+        addTurn(1, 2, NOW + 5000, 'make it louder', 'It is louder now.');
+        now = NOW + 7000;
+        await service.collectReplies();
+        addTurn(1, 3, NOW + 8000, 'typed on the phone', 'Typed answer.');
+        now = NOW + 60_000;
+        expect(await service.replayLast()).toMatchObject({ say: 'Metronome: Typed answer.' });
+        service.close();
+    });
+
+    it('still announces an answer after a restart, but not the text of a run that goes on', async () => {
+        let saved: SavedReplies | null = null;
+        deps.saveReplies = (replies) => { saved = structuredClone(replies); };
+        deps.loadReplies = () => saved;
+        const before = new VoiceService(deps);
+        await before.commit((await before.handleTranscript('make it louder')).dialogId!);
+        before.close();
+        const file = join(folder, 'session.jsonl');
+        const log = (role: string, stopReason: string, text: string): void => {
+            writeFileSync(file, `${JSON.stringify({ type: 'message', message: { role, stopReason, content: [{ type: 'text', text }] } })}\n`);
+            utimesSync(file, new Date(now), new Date(now));
+        };
+        db.prepare("UPDATE sessions SET file = ? WHERE id = 'a'").run(file);
+        now = NOW + 7000;
+        log('assistant', 'toolUse', 'Checking the volume.');
+        addTurn(1, 2, NOW + 5000, 'make it louder', 'Checking the volume.');
+        const after = new VoiceService(deps);
+        await after.collectReplies();
+        expect(after.events()).toEqual([]);
+        log('assistant', 'stop', 'It is louder now.');
+        db.prepare("UPDATE turns SET reply = 'It is louder now.' WHERE seq = 2 AND session_sid = 1").run();
+        await after.collectReplies();
+        expect(after.events()).toMatchObject([{ say: 'Metronome: It is louder now.' }]);
+        after.close();
     });
 
     it('plays the latest reply when nothing was announced since the service started', async () => {
