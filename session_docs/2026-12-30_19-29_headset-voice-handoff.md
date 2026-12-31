@@ -1,34 +1,12 @@
 # Handoff: headset voice control for Happy
 
-Written 2026-12-30 19:29. The user is driving with Android Auto and the phone is not reachable over adb.
-
 ## Goal
 
-Hold an AirPods stem, speak, and the words go to the right OMP chat. Replies are read aloud. The user wants to run it with no access to the screen, including in the car.
+Hold an AirPods stem, speak, and the words go to the right OMP chat. Replies are read aloud. The user wants to run all of it without access to the phone's screen.
 
-## Do this next
+## Where it stands (2026-12-30, 19:29)
 
-1. **Review the car fix.** Subagent `CarMicrophoneFix` (`agent://CarMicrophoneFix`, `history://CarMicrophoneFix`) is editing the Android module and was still running at 19:29. Its changes are uncommitted in the working tree of `~/projects/omp-happy`. If the subagent is gone, read `git diff` and finish the work from the specification below.
-2. **Check it.** `cd packages/happy-app && pnpm -s typecheck`. Then build from `packages/happy-app/android` with `EXPO_PUBLIC_HAPPY_SERVER_URL=http://192.168.0.215:40004 ANDROID_HOME=$HOME/Android/Sdk ./gradlew assembleRelease --console=plain`. Run the emulator check described in `rule://omp-happy-cli-dev` (section "Headset voice").
-3. **Commit and push** to `main`.
-4. **Install when the phone is back on the home Wi-Fi.** `adb devices -l` must list `Pixel_9_Pro`. If it does not, follow the reconnect steps in `rule://omp-companion-android-deploy`. Install with `adb -t <id> install -r packages/happy-app/android/app/build/outputs/apk/release/app-release.apk`. An install stops voice until the user opens Happy once, so tell him, and do not install while he is out without screen access.
-5. **Tell the user what to try in the car:** no call should appear on the car screen, and replies should come out of the car speakers.
-
-## The car problem
-
-- Symptom: with the car connected (Android Auto), every hold makes the car show a phone call, and the user reports that audio does not come through.
-- Cause of the call: `VoiceAudio.begin(withMicrophone = true)` sets `MODE_IN_COMMUNICATION` and opens a Bluetooth microphone. Android reports that as a virtual call to every connected hands-free device. Confirmed in AOSP `HeadsetService.phoneStateChanged`, which uses `doForEachConnectedStateMachine`.
-- Cause of the missing sound: not confirmed. Replies use `USAGE_ASSISTANT`. Home Assistant has the same report for Android Auto (issue 5432 in `home-assistant/android`).
-- Fix given to the subagent:
-  - Record with the phone's built-in microphone and stay in `MODE_NORMAL` when a car is connected, or when a new switch "Always use the phone's microphone" is on.
-  - A car counts as connected when a hands-free device has the Bluetooth class car audio or hands-free, or when the provider `content://androidx.car.app.connection` reports `CarConnectionState` 1 or 2.
-  - In a car, play tones and speech as `USAGE_MEDIA`, the path his music takes.
-  - Settings row, translations in all 11 text files, one README sentence.
-- Car detection and Android Auto sound cannot be tested on the emulator. Only a real drive proves them.
-
-## What works now
-
-Installed on the phone: the build of commit `e94c900c` (18:37). The service on this computer runs `be0cad46`, the latest commit. Everything except the car fix is committed and pushed.
+Everything is committed and pushed to `main` except the microphone change under "Open work". The phone has the build of commit `e94c900c` (installed 18:37). The service on this computer runs `be0cad46`, the latest code commit.
 
 | What | State |
 |---|---|
@@ -41,10 +19,39 @@ Installed on the phone: the build of commit `e94c900c` (18:37). The service on t
 | Hold with the phone locked | Tested on the emulator only |
 | Bose QC Ultra 2 Earbuds | Never tested. The user must set Shortcut to voice assistant in the Bose app |
 
-## Voice
+## Open work
+
+### Microphone change: finish, install, try
+
+Using a Bluetooth microphone makes Android report a phone call to every connected hands-free device. `VoiceAudio.begin(withMicrophone = true)` sets `MODE_IN_COMMUNICATION` and opens the headset's microphone, and AOSP `HeadsetService.phoneStateChanged` passes that on to all of them (`doForEachConnectedStateMachine`). The user sees a call each time while the phone is connected to Android Auto, and he reports that audio does not come through.
+
+The missing sound has no confirmed cause. Replies use `USAGE_ASSISTANT`, and Home Assistant has the same report for Android Auto (issue 5432 in `home-assistant/android`).
+
+Subagent `CarMicrophoneFix` (`agent://CarMicrophoneFix`, `history://CarMicrophoneFix`) was still editing at 19:29. Its changes are uncommitted in the working tree. Its specification:
+
+- Record with the phone's built-in microphone and stay in `MODE_NORMAL` when a car is connected, or when a new switch "Always use the phone's microphone" is on.
+- A car counts as connected when a hands-free device has the Bluetooth class car audio or hands-free, or when the provider `content://androidx.car.app.connection` reports `CarConnectionState` 1 or 2.
+- With a car connected, play tones and speech as `USAGE_MEDIA`, the path his music takes.
+- Settings row, translations in all 11 text files, one README sentence.
+
+Steps:
+
+1. Review the subagent's result. If the subagent is gone, read `git diff` and finish from the specification above.
+2. Run `pnpm -s typecheck` in `packages/happy-app`. Build in `packages/happy-app/android` with `EXPO_PUBLIC_HAPPY_SERVER_URL=http://192.168.0.215:40004 ANDROID_HOME=$HOME/Android/Sdk ./gradlew assembleRelease --console=plain`. Run the emulator check from `rule://omp-happy-cli-dev`, section "Headset voice".
+3. Commit and push to `main`.
+4. Install when `adb devices -l` lists `Pixel_9_Pro`. The phone was out of reach at 19:29. Reconnect steps are in `rule://omp-companion-android-deploy`. Install with `adb -t <id> install -r packages/happy-app/android/app/build/outputs/apk/release/app-release.apk`. An install stops voice until the user opens Happy once, so tell him, and do not install while he has no access to the screen.
+5. Ask the user to try it with Android Auto. No call should appear, and replies should come out of the speakers. The emulator cannot test the detection or that sound path.
+
+### Voice choice
 
 - The user asked for the custom voice **Happy deep** (`voice_6b35bcb23468819181dd0b18db6413ec`). The phone still uses `ash`. He has to tap it once in Happy under Settings > Headset Voice > Voice. It cannot be set from here.
 - **Happy easygoing** (`voice_6b35bcc518108191b406fe439ec106cb`) is the other custom voice. Both are saved in his OpenAI account.
+
+### Mac
+
+- The Mac shows up in the computer switch, but runs an older commit. It needs `be0cad46` or newer for the OpenAI voices, the overview and answering questions.
+- NEVER SSH into the Mac. The user pulls and builds there himself. The steps are in `rule://omp-happy-cli-dev`, section "Updating the Mac".
+- Its OpenAI key is already in `~/.omp-happy/openai.key`.
 
 ## Known gaps
 
@@ -54,12 +61,6 @@ Installed on the phone: the build of commit `e94c900c` (18:37). The service on t
 - OMP ends a chat's question after 300 seconds.
 - The phrase test misses "Make the light on the metronome green" and "Try again" in most runs. The last run had 41 of 43 right.
 - The phone's log buffer is 256 KB, so `HeadsetVoice` lines disappear within minutes. Read them right after a try.
-
-## Mac
-
-- The Mac shows up in the computer switch, but runs an older commit. It needs `be0cad46` or newer for the OpenAI voices, the overview and answering questions.
-- NEVER SSH into the Mac. The user pulls and builds there himself. The steps are in `rule://omp-happy-cli-dev`, section "Updating the Mac".
-- Its OpenAI key is already in `~/.omp-happy/openai.key`.
 
 ## Rules for this work
 
