@@ -2,11 +2,14 @@
  * Checks the OpenAI voices: how fast they start, and whether they read a text word for word.
  *
  *   HAPPY_HOME_DIR=~/.omp-happy pnpm exec tsx src/voice/evals/voices.ts read
- *   ... voices.ts samples <folder>     one WAV file per voice
+ *   ... voices.ts read-described       the voices in the OpenAI account that were made from a description
+ *   ... voices.ts samples <folder>     one WAV file per built-in voice
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { likeness, SPEECH_VOICES, synthesize, type Speech, type SpeechVoice } from '../speech';
+import { likeness } from '../likeness';
+import { speakLive } from '../liveSpeech';
+import { listDescribedVoices, SPEECH_VOICES, synthesize, type Speech, type SpeechVoice } from '../speech';
 import { readOpenAiKey, readVoiceConfig } from '../voiceConfig';
 
 const config = readVoiceConfig();
@@ -60,6 +63,21 @@ if (command === 'samples') {
         const { pcm } = await record(`This is ${name}. BMW brakes, sending. The build passed, and the update is on your phone.`, voice);
         writeFileSync(join(folder, `${String(index + 1).padStart(2, '0')}-${name}.wav`), wav(pcm));
     }));
+} else if (command === 'read-described') {
+    for (const { id, name, prompt } of await listDescribedVoices(apiKey)) {
+        for (const text of TEXTS) {
+            const startedAt = Date.now();
+            let firstMs = 0;
+            let bytes = 0;
+            const outcome = await speakLive({
+                apiKey, text, voiceId: id, style: prompt, onAudio: (pcm) => {
+                    firstMs ||= Date.now() - startedAt;
+                    bytes += pcm.length;
+                },
+            }).then(() => 'read', (error: Error) => `FAILED ${error.message}`);
+            console.log(`${name}: first sound ${firstMs} ms, ${(bytes / 48_000).toFixed(1)} s, ${outcome}: ${text}`);
+        }
+    }
 } else {
     let changed = 0;
     for (let round = 1; round <= 5; round += 1) {

@@ -45,6 +45,7 @@ internal class VoiceAudio(private val context: Context) {
   private var focus: AudioFocusRequest? = null
   @Volatile private var speechEngine: TextToSpeech? = null
   @Volatile private var speaking: CountDownLatch? = null
+  @Volatile private var playing: SpeechStream? = null
   @Volatile private var finishRecording = false
 
   val isOtherAudioPlaying: Boolean get() = manager.isMusicActive
@@ -199,31 +200,68 @@ internal class VoiceAudio(private val context: Context) {
     track.release()
   }
 
-  /** Plays speech from the computer (24 kHz mono 16-bit PCM) and waits for the end. [stopSpeaking] cuts it short. */
-  fun playSpeech(pcm: ByteArray) {
+  /**
+   * Plays speech from the computer while it arrives and waits for the end.
+   * [stopSpeaking] cuts it short. Throws when the speech broke off.
+   */
+  fun playSpeech(speech: SpeechStream, expectedMs: Long) {
     val rate = VoiceSettings(context).speechRatePercent / 100f
-    val frames = pcm.size / 2
+    // Some voices arrive only as fast as they are spoken. To be played faster they need a head start.
+    val headStartMs = MIN_HEAD_START_MS + max(0L, (expectedMs * (1 - 1 / rate)).toLong())
     val done = CountDownLatch(1)
+    playing = speech
     speaking = done
+    val minimum = AudioTrack.getMinBufferSize(SpeechStream.SAMPLE_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
     val track = AudioTrack.Builder()
       .setAudioAttributes(attributes(manager.mode == AudioManager.MODE_IN_COMMUNICATION))
-      .setAudioFormat(AudioFormat.Builder().setSampleRate(SPEECH_RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-      .setTransferMode(AudioTrack.MODE_STATIC)
-      .setBufferSizeInBytes(frames * 2)
+      .setAudioFormat(AudioFormat.Builder().setSampleRate(SpeechStream.SAMPLE_RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+      .setTransferMode(AudioTrack.MODE_STREAM)
+      .setBufferSizeInBytes(max(minimum * 2, SPEECH_BUFFER_BYTES))
       .build()
     try {
-      track.write(pcm, 0, frames * 2)
       track.playbackParams = PlaybackParams().setSpeed(rate).setPitch(1f)
-      track.play()
-      val deadline = SystemClock.elapsedRealtime() + (frames * 1000L / SPEECH_RATE / rate).toLong() + SPEECH_SLACK_MS
+      // Without this, nothing plays until the whole buffer is full.
+      track.setStartThresholdInFrames(START_FRAMES)
+      val waiting = ArrayDeque<ByteArray>()
+      var frames = 0
+      var started = false
+      while (true) {
+        val pcm = speech.next()
+        if (pcm != null) {
+          waiting += pcm
+          frames += pcm.size / 2
+          if (!started && frames * 1000L / SpeechStream.SAMPLE_RATE < headStartMs) continue
+        }
+        if (!started) track.play()
+        started = true
+        while (waiting.isNotEmpty()) if (!write(track, waiting.removeFirst(), done)) return
+        if (pcm == null) break
+      }
+      // A last piece shorter than the start threshold would otherwise stay silent.
+      if (!write(track, ByteArray(START_FRAMES * 2), done)) return
+      val left = frames - track.playbackHeadPosition
+      val deadline = SystemClock.elapsedRealtime() + (left * 1000L / SpeechStream.SAMPLE_RATE / rate).toLong() + SPEECH_SLACK_MS
       while (track.playbackHeadPosition < frames && SystemClock.elapsedRealtime() < deadline) {
         if (done.await(SPEECH_POLL_MS, TimeUnit.MILLISECONDS)) return
       }
-      Thread.sleep(TONE_TAIL_MS)
     } finally {
       speaking = null
+      playing = null
+      speech.cancel()
       track.release()
     }
+  }
+
+  /** Writes in short pieces, so speech stops quickly. Returns false once it was stopped. */
+  private fun write(track: AudioTrack, pcm: ByteArray, done: CountDownLatch): Boolean {
+    var offset = 0
+    while (offset < pcm.size) {
+      if (done.count == 0L) return false
+      val written = track.write(pcm, offset, minOf(SPEECH_PIECE_BYTES, pcm.size - offset))
+      if (written <= 0) throw IllegalStateException("The speech cannot be played ($written)")
+      offset += written
+    }
+    return true
   }
 
   /** Speaks with the phone's own voice and waits for the end. [stopSpeaking] cuts it short. */
@@ -251,6 +289,7 @@ internal class VoiceAudio(private val context: Context) {
   fun stopSpeaking(): Boolean {
     val current = speaking ?: return false
     speechEngine?.stop()
+    playing?.cancel()
     current.countDown()
     return true
   }
@@ -339,7 +378,11 @@ internal class VoiceAudio(private val context: Context) {
     private const val FADE_SAMPLES = 480.0
     private const val TONE_TAIL_MS = 60L
     private const val SPEECH_TIMEOUT_S = 90L
-    private const val SPEECH_RATE = 24_000
+    /** Two seconds of speech. */
+    private const val SPEECH_BUFFER_BYTES = SpeechStream.SAMPLE_RATE * 2 * 2
+    private const val SPEECH_PIECE_BYTES = 4_800
+    private const val START_FRAMES = 2_400
+    private const val MIN_HEAD_START_MS = 200L
     private const val SPEECH_POLL_MS = 30L
     private const val SPEECH_SLACK_MS = 3_000L
     private val HEADSET_OUTPUTS = setOf(

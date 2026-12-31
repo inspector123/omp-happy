@@ -113,7 +113,9 @@ Turn it on in the app under Settings, Headset Voice. That starts the voice serve
 
 Every online computer that runs this version of the Happy daemon is listed there with its login and host name. New messages go to the current one. Tap another computer to switch, or use the button on the voice notification. Replies are read out from all of them, while chat names and "read it" apply to the current one. The same screen sets the voice and the speaking speed.
 
-Transcription uses OpenAI `gpt-transcribe`, and the voices come from `gpt-realtime-2.1-mini`. Put an API key in `~/.omp-happy/openai.key` on each computer, or set `openaiKeyFile` in `~/.omp-happy/voice.json` to a file that contains an `OPENAI_API_KEY=` line. When a voice is not available, the phone's own text-to-speech reads instead. Routing uses the models OMP is logged in to; `HAPPY_VOICE_ROUTER_MODEL` picks another one.
+Transcription uses OpenAI `gpt-transcribe`, and the built-in voices come from `gpt-realtime-2.1-mini`. Put an API key in `~/.omp-happy/openai.key` on each computer, or set `openaiKeyFile` in `~/.omp-happy/voice.json` to a file that contains an `OPENAI_API_KEY=` line. When a voice is not available, the phone's own text-to-speech reads instead. Routing uses the models OMP is logged in to; `HAPPY_VOICE_ROUTER_MODEL` picks another one.
+
+Voices made from a description in the OpenAI account (`POST /v1/audio/voices` with `"type": "prompt"`) also appear in the voice list. They run on `gpt-live-1.1`, which bills $0.05 per minute and sends speech as fast as it is spoken, so the phone plays it while it arrives.
 
 | Say | Result |
 |---|---|

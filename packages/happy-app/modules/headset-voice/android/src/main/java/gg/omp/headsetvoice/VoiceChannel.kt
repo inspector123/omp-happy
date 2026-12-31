@@ -3,6 +3,7 @@ package gg.omp.headsetvoice
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -67,13 +68,48 @@ internal class VoiceChannel(private val computerName: String, private val urls: 
     request(JSONObject().put("type", "heard").put("eventId", eventId), timeoutMs = SHORT_TIMEOUT_MS)
   }
 
-  /** Reads a text aloud with an OpenAI voice. Returns 24 kHz mono 16-bit PCM. */
-  fun speech(text: String, voice: String): ByteArray =
-    request(JSONObject().put("type", "speak").put("text", text).put("voice", voice), timeoutMs = SPEECH_TIMEOUT_MS).body
+  /**
+   * Reads a text aloud with an OpenAI voice. [onAudio] gets 24 kHz mono 16-bit
+   * PCM as it is made and returns false to stop.
+   */
+  fun speech(text: String, voice: String, onAudio: (ByteArray) -> Boolean) {
+    val header = JSONObject().put("type", "speak").put("text", text).put("voice", voice).put("stream", true)
+    exchange(header, ByteArray(0), SPEECH_TIMEOUT_MS) { connection, id ->
+      if (connection.getHeaderField("X-Voice-Frames") == null) {
+        // A computer with an older Happy sends everything at once.
+        onAudio(readAnswer(connection, id).body)
+      } else {
+        DataInputStream(connection.inputStream).use { readFrames(it, id, onAudio) }
+      }
+    }
+  }
+
+  private fun readFrames(input: DataInputStream, id: String, onAudio: (ByteArray) -> Boolean) {
+    var index = 0
+    while (true) {
+      val size = input.readInt()
+      if (size !in 1..MAX_FRAME_BYTES) throw IOException("The speech is garbled")
+      val frame = verify(open(ByteArray(size).also(input::readFully)), id)
+      if (frame.header.getInt("index") != index) throw IOException("A piece of the speech is missing")
+      index += 1
+      if (frame.body.isNotEmpty() && !onAudio(frame.body)) return
+      if (frame.header.optBoolean("last")) return
+    }
+  }
 
   private class Answer(val header: JSONObject, val body: ByteArray)
 
-  private fun request(header: JSONObject, body: ByteArray = ByteArray(0), timeoutMs: Int): Answer {
+  private fun request(header: JSONObject, body: ByteArray = ByteArray(0), timeoutMs: Int): Answer = exchange(header, body, timeoutMs, ::readAnswer)
+
+  private fun readAnswer(connection: HttpURLConnection, id: String): Answer = verify(open(connection.inputStream.use { it.readBytes() }), id)
+
+  private fun verify(answer: Answer, id: String): Answer {
+    if (answer.header.optString("id") != id) throw IOException("The answer belongs to another request")
+    if (answer.header.has("failed")) throw IOException(answer.header.getString("failed"))
+    return answer
+  }
+
+  private fun <T> exchange(header: JSONObject, body: ByteArray, timeoutMs: Int, read: (HttpURLConnection, id: String) -> T): T {
     val id = UUID.randomUUID().toString()
     header.put("id", id).put("sentAt", System.currentTimeMillis())
     val sealed = seal(header, body)
@@ -95,11 +131,8 @@ internal class VoiceChannel(private val computerName: String, private val urls: 
         }
         connection.outputStream.use { it.write(sealed) }
         if (connection.responseCode != 200) throw IOException("$computerName refused the request (${connection.responseCode})")
-        val answer = open(connection.inputStream.use { it.readBytes() })
-        if (answer.header.optString("id") != id) throw IOException("The answer belongs to another request")
         preferred = url
-        if (answer.header.has("failed")) throw IOException(answer.header.getString("failed"))
-        return answer
+        return read(connection, id)
       } finally {
         connection.disconnect()
       }
@@ -135,6 +168,7 @@ internal class VoiceChannel(private val computerName: String, private val urls: 
     private const val TURN_TIMEOUT_MS = 60_000
     private const val COMMIT_TIMEOUT_MS = 60_000
     private const val SPEECH_TIMEOUT_MS = 12_000
+    private const val MAX_FRAME_BYTES = 16 * 1024 * 1024
     /** The server holds an events request for 25 seconds. */
     private const val EVENTS_TIMEOUT_MS = 40_000
   }

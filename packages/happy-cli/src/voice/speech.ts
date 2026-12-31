@@ -1,10 +1,14 @@
 import WebSocket from 'ws';
 import { z } from 'zod';
+import { logger } from '@/ui/logger';
+import { likeness } from './likeness';
+import { speakLive } from './liveSpeech';
 
 const SPEECH_MODEL = 'gpt-realtime-2.1-mini';
 const TIMEOUT_MS = 20_000;
 const CACHED_PHRASES = 60;
 const CACHED_PHRASE_CHARS = 120;
+const VOICE_LIST_TTL_MS = 10 * 60_000;
 /** Spelled-out numbers and letters still score above this. An answer to the text scores far below. */
 const MIN_LIKENESS = 0.6;
 
@@ -31,7 +35,7 @@ export interface Speech {
 
 export type Synthesize = (options: { apiKey: string; text: string; voice: SpeechVoice }) => Promise<Speech>;
 
-/** Reads a text aloud with an OpenAI voice. */
+/** Reads a text aloud with a Realtime voice. The whole speech is ready in about a second. */
 export const synthesize: Synthesize = async ({ apiKey, text, voice }) => {
     const socket = new WebSocket(`wss://api.openai.com/v1/realtime?model=${SPEECH_MODEL}`, {
         headers: { Authorization: `Bearer ${apiKey}` },
@@ -83,52 +87,104 @@ export const synthesize: Synthesize = async ({ apiKey, text, voice }) => {
     }
 };
 
-/** Share of letter pairs that two texts have in common, from 0 to 1. Ignores spacing and punctuation. */
-export function likeness(first: string, second: string): number {
-    const pairs = (text: string): string[] => {
-        const letters = text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
-        return Array.from({ length: Math.max(letters.length - 1, 0) }, (_, index) => letters.slice(index, index + 2));
-    };
-    const rest = pairs(second);
-    const total = pairs(first).length + rest.length;
-    let shared = 0;
-    for (const pair of pairs(first)) {
-        const index = rest.indexOf(pair);
-        if (index < 0) continue;
-        rest.splice(index, 1);
-        shared += 1;
-    }
-    return total === 0 ? 1 : (2 * shared) / total;
+/** A voice in the user's OpenAI account that was made from a description. */
+export interface DescribedVoice {
+    id: string;
+    name: string;
+    prompt: string;
 }
 
-/** Keeps recent short phrases, because confirmations such as "BMW brakes, sending." repeat. */
+const voiceListSchema = z.object({
+    data: z.array(z.object({ id: z.string(), name: z.string(), type: z.string().optional(), prompt: z.string().nullish() })),
+});
+
+export async function listDescribedVoices(apiKey: string): Promise<DescribedVoice[]> {
+    const response = await fetch('https://api.openai.com/v1/audio/voices?limit=100', {
+        headers: { Authorization: `Bearer ${apiKey}` },
+        signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) throw new Error(`OpenAI voice list failed with ${response.status}`);
+    return voiceListSchema.parse(await response.json()).data
+        .flatMap(({ id, name, type, prompt }) => (type === 'prompt' && prompt ? [{ id, name, prompt }] : []));
+}
+
+export interface SpeakerDeps {
+    apiKey: () => string | null;
+    synthesize?: Synthesize;
+    speakLive?: typeof speakLive;
+    listVoices?: typeof listDescribedVoices;
+}
+
+/** Turns text into speech. Keeps recent short phrases, because confirmations such as "BMW brakes, sending." repeat. */
 export class Speaker {
     private readonly phrases = new Map<string, Buffer>();
+    private described: { voices: DescribedVoice[]; at: number } | null = null;
 
-    constructor(private readonly apiKey: () => string | null, private readonly create: Synthesize = synthesize) {}
+    constructor(private readonly deps: SpeakerDeps) {}
 
-    async speak(text: string, voice: SpeechVoice): Promise<Buffer> {
+    /** Empty when there is no key or OpenAI does not answer. */
+    async describedVoices(): Promise<DescribedVoice[]> {
+        const apiKey = this.deps.apiKey();
+        if (!apiKey) return [];
+        if (this.described && Date.now() - this.described.at < VOICE_LIST_TTL_MS) return this.described.voices;
+        try {
+            this.described = { voices: await (this.deps.listVoices ?? listDescribedVoices)(apiKey), at: Date.now() };
+        } catch (error) {
+            logger.debug('[voice] Could not list the described voices', error);
+        }
+        return this.described?.voices ?? [];
+    }
+
+    /**
+     * Hands out 24 kHz mono 16-bit speech in order. `voice` is a name from
+     * `SPEECH_VOICES` or the id of a described voice.
+     */
+    async speak(text: string, voice: string, onAudio: (pcm: Buffer) => void, signal?: AbortSignal): Promise<void> {
         const phrase = `${voice}\n${text}`;
         const known = this.phrases.get(phrase);
         // Moves the phrase to the end, so the least recently used one is dropped first.
         this.phrases.delete(phrase);
         if (known) {
             this.phrases.set(phrase, known);
-            return known;
+            onAudio(known);
+            return;
         }
-        const apiKey = this.apiKey();
+        const apiKey = this.deps.apiKey();
         if (!apiKey) throw new Error('No OpenAI key is set up on this computer');
-        let { pcm, spoken } = await this.create({ apiKey, text, voice });
-        // The model now and then answers a sentence instead of reading it.
-        if (likeness(spoken, text) < MIN_LIKENESS) {
-            ({ pcm, spoken } = await this.create({ apiKey, text, voice }));
-            if (likeness(spoken, text) < MIN_LIKENESS) throw new Error(`The voice said something else: ${spoken.slice(0, 200)}`);
-        }
+        const builtIn = SPEECH_VOICES.find((name) => name === voice);
+        const pcm = builtIn
+            ? await this.speakBuiltIn(apiKey, text, builtIn)
+            : await this.speakDescribed(apiKey, text, voice, onAudio, signal);
+        if (builtIn) onAudio(pcm);
         if (text.length <= CACHED_PHRASE_CHARS) {
             this.phrases.set(phrase, pcm);
             const [oldest] = this.phrases.keys();
             if (this.phrases.size > CACHED_PHRASES) this.phrases.delete(oldest!);
         }
+    }
+
+    private async speakBuiltIn(apiKey: string, text: string, voice: SpeechVoice): Promise<Buffer> {
+        const create = this.deps.synthesize ?? synthesize;
+        let { pcm, spoken } = await create({ apiKey, text, voice });
+        // The model now and then answers a sentence instead of reading it.
+        if (likeness(spoken, text) < MIN_LIKENESS) {
+            ({ pcm, spoken } = await create({ apiKey, text, voice }));
+            if (likeness(spoken, text) < MIN_LIKENESS) throw new Error(`The voice said something else: ${spoken.slice(0, 200)}`);
+        }
         return pcm;
+    }
+
+    private async speakDescribed(apiKey: string, text: string, voiceId: string, onAudio: (pcm: Buffer) => void, signal?: AbortSignal): Promise<Buffer> {
+        const voice = (await this.describedVoices()).find((item) => item.id === voiceId);
+        if (!voice) throw new Error('This voice is not in the OpenAI account of this computer');
+        const chunks: Buffer[] = [];
+        await (this.deps.speakLive ?? speakLive)({
+            apiKey, text, voiceId, style: voice.prompt, signal,
+            onAudio: (pcm) => {
+                chunks.push(pcm);
+                onAudio(pcm);
+            },
+        });
+        return Buffer.concat(chunks);
     }
 }

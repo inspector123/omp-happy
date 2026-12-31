@@ -92,7 +92,7 @@ internal class VoiceSession(
         val computer = current()
         val name = voice()
         val speech = if (computer == null || name == null) null else try {
-          computer.channel.speech(text, name)
+          fetchSpeech(text, name, computer.channel)
         } catch (error: ComputerUnreachable) {
           throw error
         } catch (error: IOException) {
@@ -227,20 +227,31 @@ internal class VoiceSession(
   }
 
   /** Null when the phone's own voice should be used, which also steps in when the computer cannot make speech. */
-  private fun synthesize(text: String, channel: VoiceChannel): ByteArray? {
+  private fun synthesize(text: String, channel: VoiceChannel): SpeechStream? {
     val name = voice()
     if (name == null || text.isBlank()) return null
     return try {
-      channel.speech(text, name)
+      fetchSpeech(text, name, channel)
     } catch (error: IOException) {
       Log.w(TAG, "Using the phone's voice: ${error.message}")
       null
     }
   }
 
-  private fun say(text: String, speech: ByteArray?) {
+  private fun fetchSpeech(text: String, voice: String, channel: VoiceChannel): SpeechStream =
+    SpeechStream { onAudio -> channel.speech(text, voice, onAudio) }.start()
+
+  private fun say(text: String, speech: SpeechStream?) {
     phase = Phase.SPEAKING
-    if (speech == null) audio.speak(text) else audio.playSpeech(speech)
+    if (speech != null) {
+      try {
+        audio.playSpeech(speech, expectedMs = text.length * 1000L / SPOKEN_CHARS_PER_SECOND)
+        return
+      } catch (error: IOException) {
+        Log.w(TAG, "Starting over with the phone's voice: ${error.message}")
+      }
+    }
+    audio.speak(text)
   }
 
   companion object {
@@ -248,5 +259,6 @@ internal class VoiceSession(
     private const val START_TIMEOUT_MS = 7_000L
     private const val OBJECTION_MS = 2_500L
     private const val CALL_RETRY_S = 30L
+    private const val SPOKEN_CHARS_PER_SECOND = 15
   }
 }

@@ -24,13 +24,15 @@ export interface VoiceSetup {
     urls: string[];
     key: string;
     canTranscribe: boolean;
+    /** Voices from the user's OpenAI account, next to the built-in ones that the app knows. */
+    describedVoices: { id: string; name: string }[];
 }
 
 /** Headset voice control inside the daemon. Off until the phone asks for its setup once. */
 export class VoiceControl {
     private readonly gateway = new OmpGateway();
     private readonly busy = new Set<string>();
-    private readonly speaker = new Speaker(() => readOpenAiKey(ensureVoiceConfig()));
+    private readonly speaker = new Speaker({ apiKey: () => readOpenAiKey(ensureVoiceConfig()) });
     private readonly service: VoiceService;
     private chatIndex: ChatIndex | null = null;
     private server: Promise<Server> | null = null;
@@ -60,7 +62,12 @@ export class VoiceControl {
     async setup(): Promise<VoiceSetup> {
         const config = ensureVoiceConfig();
         await this.start();
-        return { urls: voiceServerUrls(config.port), key: config.key, canTranscribe: readOpenAiKey(config) !== null };
+        return {
+            urls: voiceServerUrls(config.port),
+            key: config.key,
+            canTranscribe: readOpenAiKey(config) !== null,
+            describedVoices: (await this.speaker.describedVoices()).map(({ id, name }) => ({ id, name })),
+        };
     }
 
     onRunState(happySessionId: string, running: boolean): void {
@@ -97,7 +104,7 @@ export class VoiceControl {
                     if (!apiKey) throw new Error('No OpenAI key is set up on the workstation');
                     return await transcribe({ apiKey, audio, keywords });
                 },
-                speak: (text, voice) => this.speaker.speak(text, voice),
+                speak: (...options) => this.speaker.speak(...options),
             });
             this.server.catch((error: unknown) => {
                 logger.debug('[voice] Server did not start', error);

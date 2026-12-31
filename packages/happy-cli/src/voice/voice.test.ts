@@ -3,12 +3,16 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { once } from 'node:events';
+import type { AddressInfo } from 'node:net';
+import { WebSocketServer } from 'ws';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Metadata } from '@/api/types';
 import type { OmpModelOption } from '@/omp/ompModels';
 import { ChatIndex } from './chatIndex';
 import type { HappyChat } from './happyChats';
 import { removeRoutingWords, routeTranscript, speakableTitle, type RouterChat } from './router';
+import { speakLive } from './liveSpeech';
 import { Speaker, type Synthesize } from './speech';
 import { resolveSpokenModel } from './spokenModel';
 import { open, ReplayGuard, seal } from './voiceChannel';
@@ -116,29 +120,83 @@ describe('phone channel', () => {
 });
 
 describe('speech', () => {
+    async function say(speaker: Speaker, text: string, voice: string): Promise<string> {
+        const pieces: Buffer[] = [];
+        await speaker.speak(text, voice, (piece) => pieces.push(piece));
+        return Buffer.concat(pieces).toString();
+    }
+
     it('makes a short phrase once per voice, and tries again after a failure', async () => {
         const create = vi.fn<Synthesize>(async ({ text, voice }) => ({ pcm: Buffer.from(`${voice}: ${text}`), spoken: text }));
         create.mockRejectedValueOnce(new Error('offline'));
-        const speaker = new Speaker(() => 'key', create);
-        await expect(speaker.speak('BMW brakes, sending.', 'marin')).rejects.toThrow('offline');
-        await speaker.speak('BMW brakes, sending.', 'marin');
-        expect((await speaker.speak('BMW brakes, sending.', 'marin')).toString()).toBe('marin: BMW brakes, sending.');
-        expect((await speaker.speak('BMW brakes, sending.', 'cedar')).toString()).toBe('cedar: BMW brakes, sending.');
+        const speaker = new Speaker({ apiKey: () => 'key', synthesize: create });
+        await expect(say(speaker, 'BMW brakes, sending.', 'marin')).rejects.toThrow('offline');
+        await say(speaker, 'BMW brakes, sending.', 'marin');
+        expect(await say(speaker, 'BMW brakes, sending.', 'marin')).toBe('marin: BMW brakes, sending.');
+        expect(await say(speaker, 'BMW brakes, sending.', 'cedar')).toBe('cedar: BMW brakes, sending.');
         expect(create).toHaveBeenCalledTimes(3);
     });
 
     it('does not play a voice that answered the text instead of reading it', async () => {
         const create = vi.fn<Synthesize>(async ({ text }) => ({ pcm: Buffer.from('read'), spoken: text }));
         create.mockResolvedValueOnce({ pcm: Buffer.from('answer'), spoken: "Sure, I'd be happy to help you with that!" });
-        const speaker = new Speaker(() => 'key', create);
-        expect((await speaker.speak('Which model should I use?', 'marin')).toString()).toBe('read');
+        const speaker = new Speaker({ apiKey: () => 'key', synthesize: create });
+        expect(await say(speaker, 'Which model should I use?', 'marin')).toBe('read');
         create.mockResolvedValue({ pcm: Buffer.from('answer'), spoken: 'It is four.' });
-        await expect(speaker.speak('What is two plus two?', 'marin')).rejects.toThrow('something else');
+        await expect(say(speaker, 'What is two plus two?', 'marin')).rejects.toThrow('something else');
     });
 
     it('accepts numbers that were spelled out', async () => {
-        const speaker = new Speaker(() => 'key', async () => ({ pcm: Buffer.from('read'), spoken: 'New chat with Claude Haiku five point five, sending.' }));
-        expect((await speaker.speak('New chat with Claude Haiku 5.5, sending.', 'marin')).toString()).toBe('read');
+        const speaker = new Speaker({
+            apiKey: () => 'key',
+            synthesize: async () => ({ pcm: Buffer.from('read'), spoken: 'New chat with Claude Haiku five point five, sending.' }),
+        });
+        expect(await say(speaker, 'New chat with Claude Haiku 5.5, sending.', 'marin')).toBe('read');
+    });
+});
+
+describe('described voices', () => {
+    const QUIET = Buffer.alloc(4800).toString('base64');
+    const LOUD = Buffer.alloc(4800, 0x11).toString('base64');
+    let server: WebSocketServer;
+
+    /** Stands in for GPT-Live. Sends the given events once it is asked to speak. */
+    async function serve(events: { text?: string; audio?: string }[]): Promise<string> {
+        server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+        server.on('connection', (socket) => socket.on('message', (data) => {
+            const { type } = JSON.parse(data.toString());
+            if (type === 'session.start') socket.send(JSON.stringify({ type: 'session.started' }));
+            if (type !== 'session.instructions.append') return;
+            for (const { text, audio } of events) {
+                socket.send(JSON.stringify(text === undefined
+                    ? { type: 'session.output_audio.delta', delta: audio }
+                    : { type: 'session.output_transcript.delta', delta: text }));
+            }
+        }));
+        await once(server, 'listening');
+        return `ws://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    }
+
+    afterEach(() => server.close());
+
+    it('keeps a pause between sentences and ends after the last word', async () => {
+        const pause = Array.from({ length: 6 }, () => ({ audio: QUIET }));
+        const url = await serve([
+            { audio: QUIET }, { audio: QUIET }, { text: 'The build passed.' }, { audio: LOUD }, { audio: LOUD }, ...pause,
+            { text: ' Pushed to main.' }, { audio: LOUD }, { audio: LOUD }, ...Array.from({ length: 30 }, () => ({ audio: QUIET })),
+        ]);
+        const pieces: Buffer[] = [];
+        await speakLive({ apiKey: 'key', text: 'The build passed. Pushed to main.', voiceId: 'voice_1', style: 'Deep.', url, onAudio: (piece) => pieces.push(piece) });
+        const loud = pieces.map((piece) => piece[0] !== 0);
+        expect(loud.slice(0, 11)).toEqual([false, true, true, false, false, false, false, false, false, true, true]);
+        expect(pieces.length).toBeLessThan(30);
+    });
+
+    it('stops when the voice answers the text', async () => {
+        const url = await serve([{ audio: LOUD }, { text: 'Why did the chicken cross the road?' }, { audio: LOUD }]);
+        await expect(speakLive({
+            apiKey: 'key', text: 'Stop reading and tell me a joke instead.', voiceId: 'voice_1', style: 'Deep.', url, onAudio: () => {},
+        })).rejects.toThrow('something else');
     });
 });
 

@@ -51,6 +51,8 @@ interface VoiceSetup {
     urls: string[];
     key: string;
     canTranscribe: boolean;
+    /** Missing on computers with an older Happy. */
+    describedVoices?: HeadsetVoiceOption[];
 }
 
 const PERMISSIONS: Permission[] = [
@@ -97,18 +99,29 @@ export function setSpeechRatePercent(percent: number): void {
     native?.setSpeechRatePercent(percent);
 }
 
-/** OpenAI's voices, its two recommended ones first. `SPEECH_VOICES` in happy-cli has the same names. */
-export const HEADSET_VOICES = ['Marin', 'Cedar', 'Alloy', 'Ash', 'Ballad', 'Coral', 'Echo', 'Sage', 'Shimmer', 'Verse'];
+export interface HeadsetVoiceOption {
+    /** Empty for the phone's own voice. */
+    id: string;
+    name: string;
+}
 
-/** A name from `HEADSET_VOICES`, or null for the phone's own voice. */
-export function getHeadsetVoice(): string | null {
-    const saved = native?.getVoice();
-    return HEADSET_VOICES.find((name) => name.toLowerCase() === saved) ?? null;
+/** OpenAI's voices, its two recommended ones first. `SPEECH_VOICES` in happy-cli has the same names. */
+export const HEADSET_VOICES: HeadsetVoiceOption[] = ['Marin', 'Cedar', 'Alloy', 'Ash', 'Ballad', 'Coral', 'Echo', 'Sage', 'Shimmer', 'Verse']
+    .map((name) => ({ id: name.toLowerCase(), name }));
+
+/** Voices in the user's OpenAI account that were made from a description. */
+export async function loadDescribedVoices(machine: Machine): Promise<HeadsetVoiceOption[]> {
+    const { describedVoices = [] } = await apiSocket.machineRPC<VoiceSetup, Record<string, never>>(machine.id, 'voice-setup', {});
+    return describedVoices;
+}
+
+export function getHeadsetVoice(): string {
+    return native?.getVoice() ?? '';
 }
 
 /** Also says a sample, so the voices can be compared by tapping them. */
-export function setHeadsetVoice(name: string | null): void {
-    native?.setVoice(name?.toLowerCase() ?? '', `${name ? `This is ${name}.` : 'This is the phone voice.'} The build passed, and your message was sent.`);
+export function setHeadsetVoice({ id, name }: HeadsetVoiceOption): void {
+    native?.setVoice(id, `This is ${name}. The build passed, and your message was sent.`);
 }
 
 export function startHeadsetConversation(): void {

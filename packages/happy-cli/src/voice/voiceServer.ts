@@ -1,7 +1,7 @@
-import { createServer, type IncomingMessage, type Server } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { z } from 'zod';
 import { logger } from '@/ui/logger';
-import { SPEECH_VOICES, type SpeechVoice } from './speech';
+import type { Speaker } from './speech';
 import { open, ReplayGuard, seal } from './voiceChannel';
 import type { VoiceService } from './voiceService';
 
@@ -18,8 +18,13 @@ const requestSchema = z.discriminatedUnion('type', [
     z.object({ type: z.literal('command'), command: z.enum(['replay', 'overview']) }),
     z.object({ type: z.literal('events'), known: z.array(z.string()) }),
     z.object({ type: z.literal('heard'), eventId: z.string() }),
-    /** The answer's body is the speech, as 24 kHz mono 16-bit PCM. */
-    z.object({ type: z.literal('speak'), text: z.string().min(1).max(MAX_SPEECH_CHARS), voice: z.enum(SPEECH_VOICES) }),
+    /**
+     * The answer's body is the speech, as 24 kHz mono 16-bit PCM. With `stream`
+     * it comes in frames while it is made: a length (uint32, big endian) and a
+     * sealed message each. Phones and computers are updated separately, so a
+     * phone without `stream` still gets one answer.
+     */
+    z.object({ type: z.literal('speak'), text: z.string().min(1).max(MAX_SPEECH_CHARS), voice: z.string(), stream: z.boolean().default(false) }),
 ]);
 
 const envelopeSchema = z.looseObject({ id: z.string(), sentAt: z.number() });
@@ -30,7 +35,7 @@ export interface VoiceServerOptions {
     service: VoiceService;
     transcribe: (audio: Buffer, keywords: string[]) => Promise<string>;
     canTranscribe: () => boolean;
-    speak: (text: string, voice: SpeechVoice) => Promise<Buffer>;
+    speak: Speaker['speak'];
 }
 
 /**
@@ -59,6 +64,10 @@ export async function startVoiceServer(options: VoiceServerOptions): Promise<Ser
                 logger.debug('[voice] Request failed', error);
                 return { fields: { failed: error instanceof Error ? error.message : String(error) } };
             });
+            if (answer.stream) {
+                await writeFrames(options.key, id, response, answer.stream);
+                return;
+            }
             response.writeHead(200, { 'Content-Type': 'application/octet-stream' });
             response.end(seal(options.key, 'response', { id, ...answer.fields }, answer.body));
         })();
@@ -74,6 +83,34 @@ export async function startVoiceServer(options: VoiceServerOptions): Promise<Ser
 interface Answer {
     fields: Record<string, unknown>;
     body?: Buffer;
+    /** Sends the body piece by piece instead. */
+    stream?: PieceStream;
+}
+
+type PieceStream = (send: (piece: Buffer) => void, signal: AbortSignal) => Promise<void>;
+
+/** The frames are numbered, so none can be dropped or reordered on the way. The last one says so, or what went wrong. */
+async function writeFrames(key: Buffer, id: string, response: ServerResponse, stream: PieceStream): Promise<void> {
+    const stopped = new AbortController();
+    let index = 0;
+    const write = (fields: Record<string, unknown>, piece?: Buffer): void => {
+        if (stopped.signal.aborted) return;
+        const sealed = seal(key, 'response', { id, index, ...fields }, piece);
+        index += 1;
+        const length = Buffer.alloc(4);
+        length.writeUInt32BE(sealed.length);
+        response.write(Buffer.concat([length, sealed]));
+    };
+    response.on('close', () => stopped.abort());
+    response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'X-Voice-Frames': '1' });
+    try {
+        await stream((piece) => write({}, piece), stopped.signal);
+        write({ last: true });
+    } catch (error) {
+        logger.debug('[voice] Speech failed', error);
+        write({ failed: error instanceof Error ? error.message : String(error) });
+    }
+    response.end();
 }
 
 async function handle(options: VoiceServerOptions, header: Record<string, unknown>, body: Buffer): Promise<Answer> {
@@ -107,10 +144,20 @@ async function handle(options: VoiceServerOptions, header: Record<string, unknow
             service.markHeard(request.eventId);
             return { fields: { ok: true } };
         case 'speak': {
-            const startedAt = Date.now();
-            const speech = await options.speak(request.text, request.voice);
-            logger.debug(`[voice] Speech: ${request.text.length} characters as ${request.voice} in ${Date.now() - startedAt} ms`);
-            return { fields: {}, body: speech };
+            const { text, voice } = request;
+            const speak = async (send: (piece: Buffer) => void, signal?: AbortSignal): Promise<void> => {
+                const startedAt = Date.now();
+                let firstMs = 0;
+                await options.speak(text, voice, (piece) => {
+                    firstMs ||= Date.now() - startedAt;
+                    send(piece);
+                }, signal);
+                logger.debug(`[voice] Speech: ${text.length} characters as ${voice}, first sound after ${firstMs} ms, done after ${Date.now() - startedAt} ms`);
+            };
+            if (request.stream) return { fields: {}, stream: speak };
+            const pieces: Buffer[] = [];
+            await speak((piece) => pieces.push(piece));
+            return { fields: {}, body: Buffer.concat(pieces) };
         }
     }
 }

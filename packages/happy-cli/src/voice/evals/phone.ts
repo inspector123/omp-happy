@@ -28,7 +28,7 @@ const requests: Record<string, () => { header: Record<string, unknown>; body?: B
     events: () => ({ header: { type: 'events', known: [] } }),
     command: () => ({ header: { type: 'command', command: first } }),
     heard: () => ({ header: { type: 'heard', eventId: first } }),
-    speak: () => ({ header: { type: 'speak', voice: first, text: second } }),
+    speak: () => ({ header: { type: 'speak', voice: first, text: second, stream: true } }),
 };
 
 const build = requests[command];
@@ -40,7 +40,19 @@ const response = await fetch(`http://127.0.0.1:${config.port}/`, {
     body: new Uint8Array(seal(key, 'request', { id: randomUUID(), sentAt: Date.now(), ...header }, body)),
 });
 if (!response.ok) throw new Error(`Voice server answered ${response.status}`);
-const answer = open(key, 'response', Buffer.from(await response.arrayBuffer()));
-console.log(JSON.stringify(answer.header, null, 2));
-if (answer.body.length > 0) console.log(`${(answer.body.length / 48_000).toFixed(1)} s of speech`);
+const received = Buffer.from(await response.arrayBuffer());
+if (response.headers.get('x-voice-frames')) {
+    let bytes = 0;
+    let last: Record<string, unknown> = {};
+    for (let offset = 0; offset < received.length;) {
+        const end = offset + 4 + received.readUInt32BE(offset);
+        const frame = open(key, 'response', received.subarray(offset + 4, end));
+        last = frame.header;
+        bytes += frame.body.length;
+        offset = end;
+    }
+    console.log(`${(bytes / 48_000).toFixed(1)} s of speech, ending with ${JSON.stringify(last)}`);
+} else {
+    console.log(JSON.stringify(open(key, 'response', received).header, null, 2));
+}
 console.log(`${Date.now() - startedAt} ms`);

@@ -7,8 +7,8 @@ import { ItemGroup } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
 import { Switch } from '@/components/Switch';
 import {
-    disableHeadsetVoice, enableHeadsetVoice, getHeadsetVoice, getSpeechRatePercent, hasVoiceControl, HEADSET_VOICES, setHeadsetVoice,
-    setSpeechRatePercent, startHeadsetConversation, useHeadsetVoiceStatus, type HeadsetStem,
+    disableHeadsetVoice, enableHeadsetVoice, getHeadsetVoice, getSpeechRatePercent, hasVoiceControl, HEADSET_VOICES, loadDescribedVoices,
+    setHeadsetVoice, setSpeechRatePercent, startHeadsetConversation, useHeadsetVoiceStatus, type HeadsetStem, type HeadsetVoiceOption,
 } from '@/headsetVoice/headsetVoice';
 import { useHappyAction } from '@/hooks/useHappyAction';
 import { Modal } from '@/modal';
@@ -33,6 +33,18 @@ export default React.memo(function HeadsetVoiceSettingsScreen() {
     const machineId = saved ? status?.computer ?? saved.machineId : draft.machineId ?? machines[0]?.id;
     const stem = saved?.stem ?? draft.stem ?? 'right';
     const current = machines.find((machine) => machine.id === machineId);
+    const currentId = current?.id;
+
+    const [describedVoices, setDescribedVoices] = React.useState<HeadsetVoiceOption[]>([]);
+    React.useEffect(() => {
+        if (!current) return;
+        let cancelled = false;
+        loadDescribedVoices(current).then(
+            (voices) => { if (!cancelled) setDescribedVoices(voices); },
+            (error: unknown) => console.warn('[headset voice] Could not load the voices', error),
+        );
+        return () => { cancelled = true; };
+    }, [currentId]);
 
     const target = React.useRef({ machineId, stem });
     const [applying, apply] = useHappyAction(async () => {
@@ -120,14 +132,14 @@ export default React.memo(function HeadsetVoiceSettingsScreen() {
             </ItemGroup>
 
             <ItemGroup title={t('headsetVoice.voice')} footer={t('headsetVoice.voiceFooter')}>
-                {[...HEADSET_VOICES, null].map((name) => (
+                {[...describedVoices, ...HEADSET_VOICES, { id: '', name: t('headsetVoice.phoneVoice') }].map((option) => (
                     <Item
-                        key={name ?? 'phone'}
-                        title={name ?? t('headsetVoice.phoneVoice')}
-                        rightElement={name === voice ? checkmark : undefined}
+                        key={option.id}
+                        title={option.name}
+                        rightElement={option.id === voice ? checkmark : undefined}
                         onPress={() => {
-                            setHeadsetVoice(name);
-                            setVoice(name);
+                            setHeadsetVoice(option);
+                            setVoice(option.id);
                         }}
                         showChevron={false}
                     />
