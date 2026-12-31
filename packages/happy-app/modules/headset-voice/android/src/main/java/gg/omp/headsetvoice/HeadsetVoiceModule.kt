@@ -49,6 +49,15 @@ class HeadsetVoiceModule : Module() {
     /** Takes effect with the next sentence. */
     Function("setSpeechRatePercent") { percent: Int -> VoiceSettings(context).speechRatePercent = percent }
 
+    /** An OpenAI voice name, or an empty string for the phone's own voice. */
+    Function("getVoice") { VoiceSettings(context).voice.orEmpty() }
+
+    /** Also says [sample] with it while voice control is on. */
+    Function("setVoice") { voice: String, sample: String ->
+      VoiceSettings(context).voice = voice
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) HeadsetVoiceService.preview(context, sample)
+    }
+
     Function("hold") {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) HeadsetVoiceService.hold(context)
     }

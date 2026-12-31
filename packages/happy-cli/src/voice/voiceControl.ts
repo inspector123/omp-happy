@@ -5,6 +5,7 @@ import { logger } from '@/ui/logger';
 import { ChatIndex } from './chatIndex';
 import { HappyChats, type SessionKey } from './happyChats';
 import { OmpGateway } from './ompGateway';
+import { Speaker } from './speech';
 import { transcribe } from './transcribe';
 import { ensureVoiceConfig, readOpenAiKey, readVoiceConfig, voiceServerUrls } from './voiceConfig';
 import { startVoiceServer } from './voiceServer';
@@ -29,6 +30,7 @@ export interface VoiceSetup {
 export class VoiceControl {
     private readonly gateway = new OmpGateway();
     private readonly busy = new Set<string>();
+    private readonly speaker = new Speaker(() => readOpenAiKey(ensureVoiceConfig()));
     private readonly service: VoiceService;
     private chatIndex: ChatIndex | null = null;
     private server: Promise<Server> | null = null;
@@ -95,6 +97,7 @@ export class VoiceControl {
                     if (!apiKey) throw new Error('No OpenAI key is set up on the workstation');
                     return await transcribe({ apiKey, audio, keywords });
                 },
+                speak: (text, voice) => this.speaker.speak(text, voice),
             });
             this.server.catch((error: unknown) => {
                 logger.debug('[voice] Server did not start', error);

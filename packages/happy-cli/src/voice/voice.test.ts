@@ -9,6 +9,7 @@ import type { OmpModelOption } from '@/omp/ompModels';
 import { ChatIndex } from './chatIndex';
 import type { HappyChat } from './happyChats';
 import { removeRoutingWords, routeTranscript, speakableTitle, type RouterChat } from './router';
+import { Speaker, type Synthesize } from './speech';
 import { resolveSpokenModel } from './spokenModel';
 import { open, ReplayGuard, seal } from './voiceChannel';
 import { VoiceService, type VoiceServiceDeps } from './voiceService';
@@ -111,6 +112,33 @@ describe('phone channel', () => {
         expect(guard.accept('a', NOW, NOW)).toBe(true);
         expect(guard.accept('a', NOW, NOW)).toBe(false);
         expect(guard.accept('b', NOW - 10 * MINUTE, NOW)).toBe(false);
+    });
+});
+
+describe('speech', () => {
+    it('makes a short phrase once per voice, and tries again after a failure', async () => {
+        const create = vi.fn<Synthesize>(async ({ text, voice }) => ({ pcm: Buffer.from(`${voice}: ${text}`), spoken: text }));
+        create.mockRejectedValueOnce(new Error('offline'));
+        const speaker = new Speaker(() => 'key', create);
+        await expect(speaker.speak('BMW brakes, sending.', 'marin')).rejects.toThrow('offline');
+        await speaker.speak('BMW brakes, sending.', 'marin');
+        expect((await speaker.speak('BMW brakes, sending.', 'marin')).toString()).toBe('marin: BMW brakes, sending.');
+        expect((await speaker.speak('BMW brakes, sending.', 'cedar')).toString()).toBe('cedar: BMW brakes, sending.');
+        expect(create).toHaveBeenCalledTimes(3);
+    });
+
+    it('does not play a voice that answered the text instead of reading it', async () => {
+        const create = vi.fn<Synthesize>(async ({ text }) => ({ pcm: Buffer.from('read'), spoken: text }));
+        create.mockResolvedValueOnce({ pcm: Buffer.from('answer'), spoken: "Sure, I'd be happy to help you with that!" });
+        const speaker = new Speaker(() => 'key', create);
+        expect((await speaker.speak('Which model should I use?', 'marin')).toString()).toBe('read');
+        create.mockResolvedValue({ pcm: Buffer.from('answer'), spoken: 'It is four.' });
+        await expect(speaker.speak('What is two plus two?', 'marin')).rejects.toThrow('something else');
+    });
+
+    it('accepts numbers that were spelled out', async () => {
+        const speaker = new Speaker(() => 'key', async () => ({ pcm: Buffer.from('read'), spoken: 'New chat with Claude Haiku five point five, sending.' }));
+        expect((await speaker.speak('New chat with Claude Haiku 5.5, sending.', 'marin')).toString()).toBe('read');
     });
 });
 

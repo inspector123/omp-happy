@@ -7,8 +7,8 @@ import { ItemGroup } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
 import { Switch } from '@/components/Switch';
 import {
-    disableHeadsetVoice, enableHeadsetVoice, getSpeechRatePercent, hasVoiceControl, setSpeechRatePercent, startHeadsetConversation,
-    useHeadsetVoiceStatus, type HeadsetStem,
+    disableHeadsetVoice, enableHeadsetVoice, getHeadsetVoice, getSpeechRatePercent, hasVoiceControl, HEADSET_VOICES, setHeadsetVoice,
+    setSpeechRatePercent, startHeadsetConversation, useHeadsetVoiceStatus, type HeadsetStem,
 } from '@/headsetVoice/headsetVoice';
 import { useHappyAction } from '@/hooks/useHappyAction';
 import { Modal } from '@/modal';
@@ -26,6 +26,7 @@ export default React.memo(function HeadsetVoiceSettingsScreen() {
     const status = useHeadsetVoiceStatus();
     const machines = useAllMachines().filter(hasVoiceControl);
     const [speechRate, setSpeechRate] = React.useState(getSpeechRatePercent);
+    const [voice, setVoice] = React.useState(getHeadsetVoice);
     const enabled = saved !== null;
     // Used while voice is off. Afterwards the service knows the current computer.
     const [draft, setDraft] = React.useState<{ machineId?: string; stem?: HeadsetStem }>({});
@@ -113,6 +114,21 @@ export default React.memo(function HeadsetVoiceSettingsScreen() {
                         title={option === 'left' ? t('headsetVoice.left') : t('headsetVoice.right')}
                         rightElement={option === stem ? checkmark : undefined}
                         onPress={() => choose({ stem: option })}
+                        showChevron={false}
+                    />
+                ))}
+            </ItemGroup>
+
+            <ItemGroup title={t('headsetVoice.voice')} footer={t('headsetVoice.voiceFooter')}>
+                {[...HEADSET_VOICES, null].map((name) => (
+                    <Item
+                        key={name ?? 'phone'}
+                        title={name ?? t('headsetVoice.phoneVoice')}
+                        rightElement={name === voice ? checkmark : undefined}
+                        onPress={() => {
+                            setHeadsetVoice(name);
+                            setVoice(name);
+                        }}
                         showChevron={false}
                     />
                 ))}

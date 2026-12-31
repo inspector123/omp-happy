@@ -3,6 +3,7 @@ package gg.omp.headsetvoice
 import android.os.Build
 import android.util.Log
 import androidx.annotation.RequiresApi
+import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -11,6 +12,8 @@ import java.util.concurrent.TimeUnit
 internal class VoiceSession(
   private val audio: VoiceAudio,
   private val current: () -> VoiceComputer?,
+  /** The chosen OpenAI voice, or null for the phone's own. */
+  private val voice: () -> String?,
   private val onError: (String?) -> Unit,
   private val whileAwake: (block: () -> Unit) -> Unit,
 ) {
@@ -43,6 +46,26 @@ internal class VoiceSession(
     executor.execute { guarded { deliver(event, from) } }
   }
 
+  /** Lets the user hear the chosen voice. Unlike a reply, it reports a failure instead of using the phone's voice. */
+  fun preview(text: String) {
+    if (phase == Phase.SPEAKING) audio.stopSpeaking()
+    executor.execute {
+      guarded {
+        val computer = current()
+        val name = voice()
+        val speech = if (computer == null || name == null) null else try {
+          computer.channel.speech(text, name)
+        } catch (error: ComputerUnreachable) {
+          throw error
+        } catch (error: IOException) {
+          throw IOException("${computer.name} can't use this voice. Update Happy there and check its OpenAI key.", error)
+        }
+        audio.begin(withMicrophone = false)
+        say(text, speech)
+      }
+    }
+  }
+
   /** Forgets earlier chimes, so waiting replies are announced again when the headset returns. */
   fun onHeadsetReturned() {
     executor.execute { announced.clear() }
@@ -63,7 +86,8 @@ internal class VoiceSession(
       runCatching {
         audio.begin(withMicrophone = false)
         audio.play(VoiceAudio.Tone.FAILED)
-        say(if (error is ComputerUnreachable) error.message.orEmpty() else "That didn't work. ${error.message.orEmpty()}")
+        val text = if (error is ComputerUnreachable) error.message.orEmpty() else "That didn't work. ${error.message.orEmpty()}"
+        say(text, speech = null)
       }
     } finally {
       audio.end()
@@ -80,7 +104,7 @@ internal class VoiceSession(
     while (true) {
       phase = Phase.THINKING
       val result = channel.turn(recording, answering)
-      say(result.say)
+      say(result.say, synthesize(result.say, channel))
       val dialogId = result.dialogId
       if (result.next == "done" || dialogId == null) return
       if (result.next == "commit") return commit(channel, dialogId)
@@ -120,10 +144,12 @@ internal class VoiceSession(
       audio.play(if (event.kind == "question") VoiceAudio.Tone.QUESTION else VoiceAudio.Tone.REPLY)
       return
     }
+    val text = if (from.id == current()?.id) event.say else "On ${from.name}. ${event.say}"
+    val speech = synthesize(text, from.channel)
     audio.begin(withMicrophone = false)
     audio.play(if (event.kind == "question") VoiceAudio.Tone.QUESTION else VoiceAudio.Tone.REPLY)
     held = false
-    say(if (from.id == current()?.id) event.say else "On ${from.name}. ${event.say}")
+    say(text, speech)
     from.channel.markHeard(event.id)
     // A hold during the reply cuts it off to answer.
     if (held) {
@@ -132,9 +158,21 @@ internal class VoiceSession(
     }
   }
 
-  private fun say(text: String) {
+  /** Null when the phone's own voice should be used, which also steps in when the computer cannot make speech. */
+  private fun synthesize(text: String, channel: VoiceChannel): ByteArray? {
+    val name = voice()
+    if (name == null || text.isBlank()) return null
+    return try {
+      channel.speech(text, name)
+    } catch (error: IOException) {
+      Log.w(TAG, "Using the phone's voice: ${error.message}")
+      null
+    }
+  }
+
+  private fun say(text: String, speech: ByteArray?) {
     phase = Phase.SPEAKING
-    audio.speak(text)
+    if (speech == null) audio.speak(text) else audio.playSpeech(speech)
   }
 
   companion object {

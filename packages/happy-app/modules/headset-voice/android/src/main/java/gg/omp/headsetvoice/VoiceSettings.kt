@@ -37,6 +37,11 @@ internal class VoiceSettings(context: Context) {
     get() = store.getInt("speech-rate-percent", 100)
     set(value) = store.edit().putInt("speech-rate-percent", value).apply()
 
+  /** An OpenAI voice, or null for the phone's own. */
+  var voice: String?
+    get() = store.getString("voice", DEFAULT_VOICE)!!.ifEmpty { null }
+    set(value) = store.edit().putString("voice", value.orEmpty()).apply()
+
   fun enable(computer: ComputerRecord, stem: String) {
     add(computer)
     store.edit().putString("computer", computer.id).putString("stem", stem).putBoolean("enabled", true).apply()
@@ -56,7 +61,10 @@ internal class VoiceSettings(context: Context) {
 
   fun disable() {
     val speechRate = speechRatePercent
-    store.edit().clear().putInt("speech-rate-percent", speechRate).apply()
+    val chosenVoice = voice
+    store.edit().clear().apply()
+    speechRatePercent = speechRate
+    voice = chosenVoice
   }
 
   fun computers(): List<VoiceComputer> = savedComputers().map { entry ->
@@ -64,6 +72,10 @@ internal class VoiceSettings(context: Context) {
     val name = entry.getString("name")
     val key = Base64.decode(entry.getString("key"), Base64.DEFAULT)
     VoiceComputer(entry.getString("id"), name, VoiceChannel(name, List(urls.length(), urls::getString), key))
+  }
+
+  private companion object {
+    const val DEFAULT_VOICE = "marin"
   }
 
   private fun savedComputers(): List<JSONObject> {

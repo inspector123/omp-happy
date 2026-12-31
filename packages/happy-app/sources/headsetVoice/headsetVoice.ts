@@ -37,6 +37,8 @@ declare class HeadsetVoiceNativeModule extends NativeModule<{ onStatusChange: (s
     hold(): void;
     getSpeechRatePercent(): number;
     setSpeechRatePercent(percent: number): void;
+    getVoice(): string;
+    setVoice(voice: string, sample: string): void;
 }
 
 /** Android only. Null on iOS and web, and in builds made before this feature. */
@@ -93,6 +95,20 @@ export function getSpeechRatePercent(): number {
 
 export function setSpeechRatePercent(percent: number): void {
     native?.setSpeechRatePercent(percent);
+}
+
+/** OpenAI's voices, its two recommended ones first. `SPEECH_VOICES` in happy-cli has the same names. */
+export const HEADSET_VOICES = ['Marin', 'Cedar', 'Alloy', 'Ash', 'Ballad', 'Coral', 'Echo', 'Sage', 'Shimmer', 'Verse'];
+
+/** A name from `HEADSET_VOICES`, or null for the phone's own voice. */
+export function getHeadsetVoice(): string | null {
+    const saved = native?.getVoice();
+    return HEADSET_VOICES.find((name) => name.toLowerCase() === saved) ?? null;
+}
+
+/** Also says a sample, so the voices can be compared by tapping them. */
+export function setHeadsetVoice(name: string | null): void {
+    native?.setVoice(name?.toLowerCase() ?? '', `${name ? `This is ${name}.` : 'This is the phone voice.'} The build passed, and your message was sent.`);
 }
 
 export function startHeadsetConversation(): void {

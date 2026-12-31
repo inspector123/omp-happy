@@ -10,6 +10,7 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.media.PlaybackParams
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -196,7 +197,34 @@ internal class VoiceAudio(private val context: Context) {
     track.release()
   }
 
-  /** Speaks and waits for the end. [stopSpeaking] cuts it short. */
+  /** Plays speech from the computer (24 kHz mono 16-bit PCM) and waits for the end. [stopSpeaking] cuts it short. */
+  fun playSpeech(pcm: ByteArray) {
+    val rate = VoiceSettings(context).speechRatePercent / 100f
+    val frames = pcm.size / 2
+    val done = CountDownLatch(1)
+    speaking = done
+    val track = AudioTrack.Builder()
+      .setAudioAttributes(attributes(manager.mode == AudioManager.MODE_IN_COMMUNICATION))
+      .setAudioFormat(AudioFormat.Builder().setSampleRate(SPEECH_RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+      .setTransferMode(AudioTrack.MODE_STATIC)
+      .setBufferSizeInBytes(frames * 2)
+      .build()
+    try {
+      track.write(pcm, 0, frames * 2)
+      track.playbackParams = PlaybackParams().setSpeed(rate).setPitch(1f)
+      track.play()
+      val deadline = SystemClock.elapsedRealtime() + (frames * 1000L / SPEECH_RATE / rate).toLong() + SPEECH_SLACK_MS
+      while (track.playbackHeadPosition < frames && SystemClock.elapsedRealtime() < deadline) {
+        if (done.await(SPEECH_POLL_MS, TimeUnit.MILLISECONDS)) return
+      }
+      Thread.sleep(TONE_TAIL_MS)
+    } finally {
+      speaking = null
+      track.release()
+    }
+  }
+
+  /** Speaks with the phone's own voice and waits for the end. [stopSpeaking] cuts it short. */
   fun speak(text: String) {
     if (text.isBlank()) return
     val engine = speechEngine ?: startSpeechEngine() ?: return
@@ -309,6 +337,9 @@ internal class VoiceAudio(private val context: Context) {
     private const val FADE_SAMPLES = 480.0
     private const val TONE_TAIL_MS = 60L
     private const val SPEECH_TIMEOUT_S = 90L
+    private const val SPEECH_RATE = 24_000
+    private const val SPEECH_POLL_MS = 30L
+    private const val SPEECH_SLACK_MS = 3_000L
     private val HEADSET_OUTPUTS = setOf(
       AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET,
       AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_USB_HEADSET,

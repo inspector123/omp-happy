@@ -78,6 +78,7 @@ class HeadsetVoiceService : Service() {
     session = VoiceSession(
       audio = audio,
       current = { current },
+      voice = { settings.voice },
       onError = { message -> update { copy(lastError = message) } },
       whileAwake = { block ->
         wakeLock.acquire(WAKE_LOCK_MS)
@@ -97,13 +98,18 @@ class HeadsetVoiceService : Service() {
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     val selected = intent?.getStringExtra(EXTRA_COMPUTER)
+    val preview = intent?.getStringExtra(EXTRA_PREVIEW)
     if (selected != null) settings.currentComputerId = selected
-    if (intent?.action == ACTION_STOP || (selected != null && !status.running)) {
+    if (intent?.action == ACTION_STOP || ((selected != null || preview != null) && !status.running)) {
       stopSelf()
       return START_NOT_STICKY
     }
     if (selected != null) {
       showCurrentComputer()
+      return START_STICKY
+    }
+    if (preview != null) {
+      session.preview(preview)
       return START_STICKY
     }
     val firstStart = !status.running
@@ -298,6 +304,7 @@ class HeadsetVoiceService : Service() {
     private const val ACTION_STOP = "gg.omp.headsetvoice.STOP"
     private const val ACTION_HOLD = "gg.omp.headsetvoice.HOLD"
     private const val EXTRA_COMPUTER = "computer"
+    private const val EXTRA_PREVIEW = "preview"
 
     @Volatile var status = Status()
       private set(value) {
@@ -319,6 +326,11 @@ class HeadsetVoiceService : Service() {
 
     private fun selectIntent(context: Context, computerId: String) =
       Intent(context, HeadsetVoiceService::class.java).putExtra(EXTRA_COMPUTER, computerId)
+
+    /** Says a sentence with the chosen voice while voice control is on. */
+    fun preview(context: Context, text: String) {
+      if (status.running) context.startService(Intent(context, HeadsetVoiceService::class.java).putExtra(EXTRA_PREVIEW, text))
+    }
 
     /** Acts as if the headset control was held. Starts the service when needed. */
     fun hold(context: Context) =

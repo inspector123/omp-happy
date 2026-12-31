@@ -1,11 +1,13 @@
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { z } from 'zod';
 import { logger } from '@/ui/logger';
+import { SPEECH_VOICES, type SpeechVoice } from './speech';
 import { open, ReplayGuard, seal } from './voiceChannel';
 import type { VoiceService } from './voiceService';
 
 const MAX_REQUEST_BYTES = 3 * 1024 * 1024;
 const EVENT_WAIT_MS = 25_000;
+const MAX_SPEECH_CHARS = 1_500;
 
 const requestSchema = z.discriminatedUnion('type', [
     z.object({ type: z.literal('hello') }),
@@ -14,6 +16,8 @@ const requestSchema = z.discriminatedUnion('type', [
     z.object({ type: z.literal('commit'), dialogId: z.string() }),
     z.object({ type: z.literal('events'), known: z.array(z.string()) }),
     z.object({ type: z.literal('heard'), eventId: z.string() }),
+    /** The answer's body is the speech, as 24 kHz mono 16-bit PCM. */
+    z.object({ type: z.literal('speak'), text: z.string().min(1).max(MAX_SPEECH_CHARS), voice: z.enum(SPEECH_VOICES) }),
 ]);
 
 const envelopeSchema = z.looseObject({ id: z.string(), sentAt: z.number() });
@@ -24,6 +28,7 @@ export interface VoiceServerOptions {
     service: VoiceService;
     transcribe: (audio: Buffer, keywords: string[]) => Promise<string>;
     canTranscribe: () => boolean;
+    speak: (text: string, voice: SpeechVoice) => Promise<Buffer>;
 }
 
 /**
@@ -48,12 +53,12 @@ export async function startVoiceServer(options: VoiceServerOptions): Promise<Ser
                 response.writeHead(403).end();
                 return;
             }
-            const answer = await handle(options, header, body).catch((error: unknown) => {
+            const answer = await handle(options, header, body).catch((error: unknown): Answer => {
                 logger.debug('[voice] Request failed', error);
-                return { failed: error instanceof Error ? error.message : String(error) };
+                return { fields: { failed: error instanceof Error ? error.message : String(error) } };
             });
             response.writeHead(200, { 'Content-Type': 'application/octet-stream' });
-            response.end(seal(options.key, 'response', { id, ...answer }));
+            response.end(seal(options.key, 'response', { id, ...answer.fields }, answer.body));
         })();
     });
     const { promise, resolve, reject } = Promise.withResolvers<void>();
@@ -64,30 +69,41 @@ export async function startVoiceServer(options: VoiceServerOptions): Promise<Ser
     return server;
 }
 
-async function handle(options: VoiceServerOptions, header: Record<string, unknown>, body: Buffer): Promise<Record<string, unknown>> {
+interface Answer {
+    fields: Record<string, unknown>;
+    body?: Buffer;
+}
+
+async function handle(options: VoiceServerOptions, header: Record<string, unknown>, body: Buffer): Promise<Answer> {
     const { service } = options;
     const request = requestSchema.parse(header);
     switch (request.type) {
         case 'hello':
-            return { ready: true, canTranscribe: options.canTranscribe() };
+            return { fields: { ready: true, canTranscribe: options.canTranscribe() } };
         case 'turn': {
             const startedAt = Date.now();
             const transcript = request.text ?? await options.transcribe(body, await service.keywords());
             const transcribedAt = Date.now();
             const result = await service.handleTranscript(transcript, request.answering);
             logger.debug(`[voice] Turn: transcribed in ${transcribedAt - startedAt} ms, routed in ${Date.now() - transcribedAt} ms, ${transcript.length} characters, answering=${request.answering !== undefined}, next=${result.next}`);
-            return { ...result };
+            return { fields: { ...result } };
         }
         case 'commit': {
             const result = await service.commit(request.dialogId);
             logger.debug(`[voice] Commit: ${result.error ?? 'sent'}`);
-            return { ...result };
+            return { fields: { ...result } };
         }
         case 'events':
-            return { events: await service.waitForEvents(request.known, EVENT_WAIT_MS) };
+            return { fields: { events: await service.waitForEvents(request.known, EVENT_WAIT_MS) } };
         case 'heard':
             service.markHeard(request.eventId);
-            return { ok: true };
+            return { fields: { ok: true } };
+        case 'speak': {
+            const startedAt = Date.now();
+            const speech = await options.speak(request.text, request.voice);
+            logger.debug(`[voice] Speech: ${request.text.length} characters as ${request.voice} in ${Date.now() - startedAt} ms`);
+            return { fields: {}, body: speech };
+        }
     }
 }
 

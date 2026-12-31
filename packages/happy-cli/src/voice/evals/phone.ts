@@ -6,6 +6,7 @@
  *   ... phone.ts commit <dialogId>
  *   ... phone.ts answer <dialogId> "no, the metronome one"
  *   ... phone.ts events
+ *   ... phone.ts speak marin "BMW brakes, sending."
  */
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -25,6 +26,7 @@ const requests: Record<string, () => { header: Record<string, unknown>; body?: B
     commit: () => ({ header: { type: 'commit', dialogId: first } }),
     events: () => ({ header: { type: 'events', known: [] } }),
     heard: () => ({ header: { type: 'heard', eventId: first } }),
+    speak: () => ({ header: { type: 'speak', voice: first, text: second } }),
 };
 
 const build = requests[command];
@@ -38,4 +40,5 @@ const response = await fetch(`http://127.0.0.1:${config.port}/`, {
 if (!response.ok) throw new Error(`Voice server answered ${response.status}`);
 const answer = open(key, 'response', Buffer.from(await response.arrayBuffer()));
 console.log(JSON.stringify(answer.header, null, 2));
+if (answer.body.length > 0) console.log(`${(answer.body.length / 48_000).toFixed(1)} s of speech`);
 console.log(`${Date.now() - startedAt} ms`);
