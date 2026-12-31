@@ -657,7 +657,7 @@ export const es: TranslationStructure = {
         computer: 'Ordenador',
         noComputer: 'No hay ningún ordenador en línea.',
         stem: 'Tallo de los AirPods para la voz',
-        stemFooter: 'El otro tallo cambia el control de ruido.',
+        stemFooter: 'Mantén pulsado y luego aprieta una vez para oír la última respuesta, o dos veces para saber qué hacen tus chats. El otro tallo cambia el control de ruido.',
         left: 'Izquierdo',
         right: 'Derecho',
         currentlyOn: ({ name }: { name: string }) => `Ahora en ${name}`,

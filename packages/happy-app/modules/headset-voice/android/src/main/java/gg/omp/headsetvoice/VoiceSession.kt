@@ -14,14 +14,26 @@ internal class VoiceSession(
   private val current: () -> VoiceComputer?,
   /** The chosen OpenAI voice, or null for the phone's own. */
   private val voice: () -> String?,
+  private val catchSqueezes: (Boolean) -> Unit,
   private val onError: (String?) -> Unit,
   private val whileAwake: (block: () -> Unit) -> Unit,
 ) {
   private enum class Phase { IDLE, RECORDING, THINKING, SPEAKING }
 
+  /** Things the user can ask for without speaking. */
+  enum class Command(val request: String, val label: String) {
+    LAST_RESPONSE("replay", "Last response"),
+    OVERVIEW("overview", "Overview"),
+  }
+
   private val executor = Executors.newSingleThreadScheduledExecutor { Thread(it, "voice-session") }
   @Volatile private var phase = Phase.IDLE
   @Volatile private var held = false
+  /** Set while a squeeze right after a hold can still pick a command. */
+  @Volatile private var acceptsSqueeze = false
+  @Volatile private var picked: Command? = null
+  /** A second hold came right after the first. Without words in between it asks for the last response. */
+  @Volatile private var heldAgain = false
   /** Replies that were announced with a chime and wait for "read it". */
   private val announced = mutableSetOf<String>()
 
@@ -33,12 +45,38 @@ internal class VoiceSession(
         phase = Phase.THINKING
         executor.execute { guarded { converse(current() ?: throw IllegalStateException("Voice is not set up. Open Happy.")) } }
       }
-      Phase.RECORDING -> audio.finishRecording()
+      Phase.RECORDING -> {
+        if (acceptsSqueeze) heldAgain = true
+        audio.finishRecording()
+      }
       Phase.SPEAKING -> {
         held = true
         audio.stopSpeaking()
       }
-      Phase.THINKING -> Unit
+      Phase.THINKING -> if (acceptsSqueeze) {
+        heldAgain = true
+        audio.finishRecording()
+      }
+    }
+  }
+
+  /** Right after a hold, one squeeze plays the last response and two give an overview of the chats. */
+  fun onSqueeze(count: Int) {
+    if (!acceptsSqueeze) return
+    picked = if (count == 1) Command.LAST_RESPONSE else Command.OVERVIEW
+    audio.finishRecording()
+  }
+
+  /** The same from the notification, for headsets that only report a hold. */
+  fun onCommand(command: Command) {
+    if (phase != Phase.IDLE || audio.isInCall) return
+    phase = Phase.THINKING
+    executor.execute {
+      guarded {
+        val computer = current() ?: throw IllegalStateException("Voice is not set up. Open Happy.")
+        audio.begin(withMicrophone = false)
+        run(command, computer)
+      }
     }
   }
 
@@ -97,16 +135,35 @@ internal class VoiceSession(
 
   private fun converse(computer: VoiceComputer) {
     val channel = computer.channel
-    audio.begin(withMicrophone = true)
-    phase = Phase.RECORDING
-    var recording = audio.record(START_TIMEOUT_MS, readyTone = true) ?: return
+    held = false
+    picked = null
+    heldAgain = false
+    acceptsSqueeze = true
+    catchSqueezes(true)
+    val message = try {
+      audio.begin(withMicrophone = true)
+      phase = Phase.RECORDING
+      audio.record(START_TIMEOUT_MS, readyTone = true)
+    } finally {
+      acceptsSqueeze = false
+      catchSqueezes(false)
+    }
+    picked?.let { return run(it, computer) }
+    if (message == null && heldAgain) return run(Command.LAST_RESPONSE, computer)
+    var recording = message ?: return
     var answering: String? = null
     while (true) {
       phase = Phase.THINKING
       val result = channel.turn(recording, answering)
+      // The noise of the second hold can pass for speech.
+      if (answering == null && heldAgain && result.transcript.isEmpty()) return run(Command.LAST_RESPONSE, computer)
       say(result.say, synthesize(result.say, channel))
       val dialogId = result.dialogId
-      if (result.next == "done" || dialogId == null) return
+      if (result.next == "done" || dialogId == null) {
+        // A hold during the answer cuts it off to say something else.
+        if (held) converse(computer)
+        return
+      }
       if (result.next == "commit") return commit(channel, dialogId)
       // A question waits for an answer. A confirmation only leaves a moment to object.
       val isQuestion = result.next == "listen"
@@ -152,10 +209,21 @@ internal class VoiceSession(
     say(text, speech)
     from.channel.markHeard(event.id)
     // A hold during the reply cuts it off to answer.
-    if (held) {
-      held = false
-      converse(from)
+    if (held) converse(from)
+  }
+
+  private fun run(command: Command, computer: VoiceComputer) {
+    phase = Phase.THINKING
+    held = false
+    val text = try {
+      computer.channel.command(command.request)
+    } catch (error: ComputerUnreachable) {
+      throw error
+    } catch (error: IOException) {
+      throw IOException("${computer.name} couldn't do that. It may need the latest Happy.", error)
     }
+    say(text, synthesize(text, computer.channel))
+    if (held) converse(computer)
   }
 
   /** Null when the phone's own voice should be used, which also steps in when the computer cannot make speech. */

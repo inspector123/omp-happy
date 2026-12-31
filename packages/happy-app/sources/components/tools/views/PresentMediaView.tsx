@@ -7,6 +7,7 @@ import { Text, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { z } from 'zod';
 import { AttachmentMedia } from '@/components/media/AttachmentMedia';
+import { toolErrorText } from '@/utils/toolErrorParser';
 import { ToolViewProps } from './_all';
 
 const presentMediaResultSchema = z.object({
@@ -24,21 +25,12 @@ const presentMediaResultSchema = z.object({
     }),
 });
 
-const toolErrorTextSchema = z.object({
-    content: z.array(z.object({ type: z.literal('text'), text: z.string() })).min(1),
-});
-
 export const PresentMediaView = React.memo<ToolViewProps>(({ tool, sessionId }) => {
     const { theme } = useUnistyles();
     const parsed = presentMediaResultSchema.safeParse(tool.result);
     if (!parsed.success) {
-        if (tool.state !== 'error') return null;
-        const errorText = typeof tool.result === 'string'
-            ? tool.result
-            : toolErrorTextSchema.safeParse(tool.result).data?.content.map((part) => part.text).join('\n');
-        return errorText
-            ? <Text style={[styles.error, { color: theme.colors.textSecondary }]}>{errorText}</Text>
-            : null;
+        if (tool.state !== 'error' || !tool.result) return null;
+        return <Text style={[styles.error, { color: theme.colors.textSecondary }]}>{toolErrorText(tool.result)}</Text>;
     }
     const { media, errors } = parsed.data.details;
     return (

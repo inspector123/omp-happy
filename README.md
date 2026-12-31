@@ -123,9 +123,11 @@ Transcription uses OpenAI `gpt-transcribe`, and the voices come from `gpt-realti
 | "Switch to Haiku" | Changes this chat's model. "Make it my default" also changes OMP's default |
 | "Go back to the original" | Returns to the chat a fork came from |
 | "Read it", "What did the brakes chat say?" | Reads a reply |
+| "Play last message", "Say that again" | Plays the last response again. Also: hold, then squeeze the AirPods stem once, or hold twice without speaking |
+| "What are you working on?", "How far is the brakes chat?" | Says what the chats are doing now and what they just finished, also while they work. Also: hold, then squeeze twice |
 | "What's open?" | Lists the latest chats |
 
-Each choice is spoken before it is sent. Say "no" or name another chat within the next 2.5 seconds to change it. A chat that is working gets the message when its run ends, unless you ask to interrupt it. Replies to voice messages are read aloud when nothing is playing; otherwise a chime plays and "read it" fetches them.
+Each choice is spoken before it is sent. Say "no" or name another chat within the next 2.5 seconds to change it. A chat that is working gets the message when its run ends, unless you ask to interrupt it. Replies to voice messages are read aloud when nothing is playing; otherwise a chime plays and "read it" fetches them. The voice notification has buttons for the last response and the overview, for headsets that only report a hold.
 
 - AirPods accept one controlling app, so LibrePods and CAPod must be disconnected.
 - After a phone restart, open Happy once. Android withholds the microphone from a service that started in the background.

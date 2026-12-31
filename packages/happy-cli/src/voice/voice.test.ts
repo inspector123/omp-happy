@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -296,6 +296,59 @@ describe('voice service', () => {
         expect(event).toMatchObject({ kind: 'reply', name: 'Metronome', say: 'Metronome: It is louder now.' });
         service.markHeard(event.id);
         expect(service.events()).toEqual([]);
+        service.close();
+    });
+
+    it('plays the last announced reply again after it was heard, and later the newest reply in any chat', async () => {
+        const service = new VoiceService(deps);
+        const turn = await service.handleTranscript('make it louder');
+        await service.commit(turn.dialogId!);
+        addTurn(1, 2, NOW + 5000, 'make it louder', 'It is louder now.');
+        await service.collectReplies();
+        service.markHeard(service.events()[0].id);
+        deps.runToolCall = vi.fn(async () => raw({ action: 'replay_last' }));
+        now = NOW + 10 * MINUTE;
+        expect(await service.handleTranscript('play last message')).toMatchObject({ say: 'Metronome: It is louder now.', next: 'done' });
+        addTurn(2, 2, NOW + 20 * MINUTE, 'and the rotors?', '**Replace** both rotors.');
+        now = NOW + 60 * MINUTE;
+        expect(await service.handleTranscript('play last message')).toMatchObject({ say: 'BMW brakes: Replace both rotors.', happySessionId: 'happy-b' });
+        expect(deps.send).toHaveBeenCalledTimes(1);
+        service.close();
+    });
+
+    it('plays the latest reply when nothing was announced since the service started', async () => {
+        deps.runToolCall = vi.fn(async () => raw({ action: 'read_reply' }));
+        const service = new VoiceService(deps);
+        expect(await service.handleTranscript('read it')).toMatchObject({ say: 'Metronome: Done.', happySessionId: 'happy-a' });
+        service.close();
+    });
+
+    it('reports what a working chat is doing from its session file, without tool arguments', async () => {
+        const file = join(folder, 'a.jsonl');
+        const message = (role: string, content: unknown[], stopReason?: string): string => JSON.stringify({ type: 'message', message: { role, content, stopReason } });
+        writeFileSync(file, [
+            message('user', [{ type: 'text', text: 'make it louder' }]),
+            message('assistant', [
+                { type: 'text', text: 'The volume is set in two places.' },
+                { type: 'toolCall', name: 'bash', arguments: { i: 'Running the tests', command: 'TOKEN=secret pnpm test' } },
+            ], 'toolUse'),
+            '{"type":"message","mess',
+        ].join('\n'));
+        utimesSync(file, NOW / 1000 - 60, NOW / 1000 - 60);
+        db.prepare('UPDATE sessions SET file = ? WHERE id = ?').run(file, 'a');
+        const runToolCall = vi.fn(async () => ({ spoken: 'Metronome is running the tests.' }));
+        deps.runToolCall = runToolCall;
+        const service = new VoiceService(deps);
+        expect(await service.overview()).toMatchObject({ say: 'Metronome is running the tests.', next: 'done' });
+        const [{ user }] = runToolCall.mock.calls[0] as unknown as [{ user: string }];
+        expect(user).toBe('# Metronome\nState: working now\nUser: make it louder\nChat said: The volume is set in two places.\nStep: Running the tests');
+        service.close();
+    });
+
+    it('says so when nothing is running', async () => {
+        const service = new VoiceService(deps);
+        expect(await service.overview()).toMatchObject({ say: 'Nothing is running, and nothing finished in the last half hour.' });
+        expect(deps.runToolCall).not.toHaveBeenCalled();
         service.close();
     });
 

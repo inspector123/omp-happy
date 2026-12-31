@@ -50,6 +50,10 @@ internal class VoiceChannel(private val computerName: String, private val urls: 
     return if (answer.isNull("error")) null else answer.getString("error")
   }
 
+  /** Asks for something by name, such as "replay" or "overview", instead of sending a recording. */
+  fun command(name: String): String =
+    request(JSONObject().put("type", "command").put("command", name), timeoutMs = TURN_TIMEOUT_MS).header.getString("say")
+
   fun waitForEvents(known: Collection<String>): List<VoiceEvent> {
     val answer = request(JSONObject().put("type", "events").put("known", JSONArray(known)), timeoutMs = EVENTS_TIMEOUT_MS)
     val events = answer.header.getJSONArray("events")

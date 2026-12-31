@@ -658,7 +658,7 @@ export const zhHans: TranslationStructure = {
         computer: '电脑',
         noComputer: '没有在线的电脑。',
         stem: '用于语音的 AirPods 耳机柄',
-        stemFooter: '另一侧耳机柄用于切换降噪模式。',
+        stemFooter: '长按后捏一下可收听最后一条回复，捏两下可了解各聊天的进展。另一侧耳机柄用于切换降噪模式。',
         left: '左',
         right: '右',
         currentlyOn: ({ name }: { name: string }) => `当前：${name}`,

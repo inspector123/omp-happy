@@ -1,3 +1,16 @@
+import { z } from 'zod';
+
+const errorContentSchema = z.object({
+    content: z.array(z.object({ type: z.literal('text'), text: z.string() })).min(1),
+});
+
+/** Text of a failed tool's result. OMP sends an object with text parts, other agents send a string. */
+export function toolErrorText(result: unknown): string {
+    if (typeof result === 'string') return result;
+    const parts = errorContentSchema.safeParse(result).data?.content;
+    return parts ? parts.map((part) => part.text).join('\n') : JSON.stringify(result);
+}
+
 /**
  * Checks if an error message indicates a cancellation/interruption
  * 

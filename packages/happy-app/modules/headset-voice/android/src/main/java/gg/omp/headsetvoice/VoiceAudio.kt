@@ -54,6 +54,7 @@ internal class VoiceAudio(private val context: Context) {
 
   /** Pauses other audio and, for a conversation, switches the headset to its microphone. */
   fun begin(withMicrophone: Boolean) {
+    finishRecording = false
     if (focus == null) {
       val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
         .setAudioAttributes(attributes(withMicrophone))
@@ -94,7 +95,6 @@ internal class VoiceAudio(private val context: Context) {
    */
   @SuppressLint("MissingPermission")
   fun record(startTimeoutMs: Long, readyTone: Boolean): ByteArray? {
-    finishRecording = false
     val minimum = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
     val recorder = AudioRecord.Builder()
       .setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
@@ -105,6 +105,7 @@ internal class VoiceAudio(private val context: Context) {
       recorder.startRecording()
       val frame = ShortArray(FRAME_SAMPLES)
       awaitMicrophone(recorder, frame)
+      if (finishRecording) return null
       // Android mutes the microphone of a service that it restarted in the background.
       if (recorder.activeRecordingConfiguration?.isClientSilenced == true) {
         throw IllegalStateException("Android turned the microphone off. Open Happy once.")
@@ -118,6 +119,7 @@ internal class VoiceAudio(private val context: Context) {
     } finally {
       runCatching { recorder.stop() }
       recorder.release()
+      finishRecording = false
     }
   }
 

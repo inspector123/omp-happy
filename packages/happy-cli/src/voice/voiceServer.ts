@@ -14,6 +14,8 @@ const requestSchema = z.discriminatedUnion('type', [
     /** The body is a WAV recording, unless `text` is given. */
     z.object({ type: z.literal('turn'), text: z.string().optional(), answering: z.string().optional() }),
     z.object({ type: z.literal('commit'), dialogId: z.string() }),
+    /** The same as asking for it aloud, without the recording. */
+    z.object({ type: z.literal('command'), command: z.enum(['replay', 'overview']) }),
     z.object({ type: z.literal('events'), known: z.array(z.string()) }),
     z.object({ type: z.literal('heard'), eventId: z.string() }),
     /** The answer's body is the speech, as 24 kHz mono 16-bit PCM. */
@@ -91,6 +93,12 @@ async function handle(options: VoiceServerOptions, header: Record<string, unknow
         case 'commit': {
             const result = await service.commit(request.dialogId);
             logger.debug(`[voice] Commit: ${result.error ?? 'sent'}`);
+            return { fields: { ...result } };
+        }
+        case 'command': {
+            const startedAt = Date.now();
+            const result = request.command === 'replay' ? await service.replayLast() : await service.overview();
+            logger.debug(`[voice] Command: ${request.command} in ${Date.now() - startedAt} ms`);
             return { fields: { ...result } };
         }
         case 'events':

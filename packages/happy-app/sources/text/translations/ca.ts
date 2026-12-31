@@ -657,7 +657,7 @@ export const ca: TranslationStructure = {
         computer: 'Ordinador',
         noComputer: 'No hi ha cap ordinador en línia.',
         stem: 'Tija dels AirPods per a la veu',
-        stemFooter: 'L\'altra tija canvia el control de soroll.',
+        stemFooter: 'Mantén premut i després prem un cop per escoltar l\'última resposta, o dos cops per saber què fan els teus xats. L\'altra tija canvia el control de soroll.',
         left: 'Esquerra',
         right: 'Dreta',
         currentlyOn: ({ name }: { name: string }) => `Ara a ${name}`,

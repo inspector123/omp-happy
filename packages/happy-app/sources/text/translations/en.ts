@@ -656,7 +656,7 @@ export const en: TranslationStructure = {
         computer: 'Computer',
         noComputer: 'No computer is online.',
         stem: 'AirPods stem for voice',
-        stemFooter: 'The other stem switches noise control.',
+        stemFooter: 'Hold, then squeeze once to hear the last response, or twice for an overview of what your chats are doing. The other stem switches noise control.',
         left: 'Left',
         right: 'Right',
         currentlyOn: ({ name }: { name: string }) => `Currently on ${name}`,

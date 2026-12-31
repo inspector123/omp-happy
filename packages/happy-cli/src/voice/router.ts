@@ -17,7 +17,7 @@ const STAY_WINDOW_MS = 10 * 60_000;
 const OTHER_PROMPT_CHARS = 200;
 const OTHER_REPLY_CHARS = 200;
 
-const ACTIONS = ['message', 'new_chat', 'fork', 'go_to_chat', 'switch_model', 'read_reply', 'list_chats', 'cancel'] as const;
+const ACTIONS = ['message', 'new_chat', 'fork', 'go_to_chat', 'switch_model', 'read_reply', 'replay_last', 'overview', 'list_chats', 'cancel'] as const;
 
 export interface RouterChat extends ChatSummary {
     /** The chat is working on something right now. */
@@ -53,6 +53,9 @@ export type RouterDecision =
     | { action: 'go_to_chat'; target: Target }
     | { action: 'switch_model'; target: Target; model: string; makeDefault: boolean }
     | { action: 'read_reply'; target: Target | null }
+    | { action: 'replay_last' }
+    /** Without a target it covers every chat that is working or finished recently. */
+    | { action: 'overview'; target: Target | null }
     | { action: 'list_chats' }
     /** `offerNew` means starting a new chat is one of the answers. */
     | { action: 'ask'; question: string; options: Target[]; offerNew: boolean }
@@ -74,6 +77,8 @@ Fill in the fields in order:
   - go_to_chat: the user only wants to move to a chat and gives no work for it ("go back to the original", "open the BMW chat"). "The original" is the chat the CURRENT one was forked from.
   - switch_model: the user only asks to change the AI model. If they also give work to do, use message or fork and fill in model.
   - read_reply: the user asks to hear a chat's reply ("read it", "what did it say").
+  - replay_last: the user asks to hear the last message or reply, or to hear it again, without naming a chat ("play last message", "say that again", "repeat that").
+  - overview: the user asks for a report on what the chats, or one chat, are doing or have just done, and gives no work ("what are you working on", "give me an overview", "catch me up", "how far is the BMW chat").
   - list_chats: the user asks which chats are open.
   - cancel: the whole message only withdraws itself ("never mind", "forget it").
 - named_chat: label of the chat the user points at in words ("in the metronome chat", "tell the BMW one"). Null when they point at none.
@@ -228,6 +233,10 @@ function toDecision(raw: RawDecision, input: RouterInput, chats: RouterChat[]): 
             return target && raw.model
                 ? { action: 'switch_model', target: withSpokenName(target), model: raw.model, makeDefault: raw.make_default }
                 : { action: 'ask', question: 'Which model?', options: target ? [toTarget(target)] : [], offerNew: false };
+        case 'replay_last':
+            return named ? { action: 'read_reply', target: withSpokenName(named) } : { action: 'replay_last' };
+        case 'overview':
+            return { action: 'overview', target: named ? withSpokenName(named) : null };
         case 'read_reply':
             return { action: 'read_reply', target: named ? withSpokenName(named) : null };
         case 'list_chats':

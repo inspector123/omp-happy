@@ -13,7 +13,7 @@ import { knownTools } from '@/components/tools/knownTools';
 import { Metadata } from '@/sync/storageTypes';
 import { useRouter } from 'expo-router';
 import { PermissionFooter } from './PermissionFooter';
-import { parseToolUseError } from '@/utils/toolErrorParser';
+import { parseToolUseError, toolErrorText } from '@/utils/toolErrorParser';
 import { formatMCPTitle } from './views/MCPToolView';
 import { t } from '@/text';
 import { getTerminalToolCommand, shouldRenderToolCardHeader } from '@/utils/toolDisplay';
@@ -265,7 +265,7 @@ export const ToolView = React.memo<ToolViewProps>((props) => {
                         <View style={styles.content}>
                             {tool.state === 'error' && tool.result &&
                                 !(tool.permission && (tool.permission.status === 'denied' || tool.permission.status === 'canceled')) && (
-                                    <ToolError message={String(tool.result)} />
+                                    <ToolError message={toolErrorText(tool.result)} />
                                 )}
                             <Pressable
                                 onPress={() => setUnknownToolExpanded((value) => !value)}
@@ -326,7 +326,7 @@ export const ToolView = React.memo<ToolViewProps>((props) => {
                             {tool.state === 'error' && tool.result &&
                                 !(tool.permission && (tool.permission.status === 'denied' || tool.permission.status === 'canceled')) &&
                                 !hideDefaultError && (
-                                    <ToolError message={String(tool.result)} />
+                                    <ToolError message={toolErrorText(tool.result)} />
                                 )}
                         </View>
                     );
@@ -338,7 +338,7 @@ export const ToolView = React.memo<ToolViewProps>((props) => {
                     !isToolUseError) {
                     return (
                         <View style={styles.content}>
-                            <ToolError message={String(tool.result)} />
+                            <ToolError message={toolErrorText(tool.result)} />
                         </View>
                     );
                 }

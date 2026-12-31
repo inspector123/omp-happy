@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { z } from 'zod';
 import type { MessageMeta } from '@/api/types';
 import type { SpawnSessionOptions, SpawnSessionResult } from '@/modules/common/registerCommonHandlers';
 import type { OmpModelOption } from '@/omp/ompModels';
 import { logger } from '@/ui/logger';
+import { readActivity } from './activity';
 import type { ChatIndex } from './chatIndex';
 import type { HappyChat } from './happyChats';
 import type { RunToolCall } from './ompGateway';
@@ -19,6 +21,13 @@ const REPLY_POLL_MS = 5_000;
 /** The thread index is written shortly after a run ends. */
 const INDEX_SETTLE_MS = 750;
 const REPLY_GIVE_UP_MS = 12 * 60 * 60_000;
+/** "Play last message" repeats what was announced within this time. Later it means the newest reply in any chat. */
+const REPLAY_WINDOW_MS = 30 * 60_000;
+/** An overview covers working chats and those that changed within this time. */
+const OVERVIEW_WINDOW_MS = 30 * 60_000;
+const OVERVIEW_CHATS = 4;
+/** A chat whose last step never finished counts as working until its file has been quiet this long. */
+const STALLED_AFTER_MS = 15 * 60_000;
 const SPOKEN_REPLY_MODEL = 'anthropic/claude-haiku-5-5';
 const SHORT_REPLY_CHARS = 220;
 
@@ -88,6 +97,8 @@ export class VoiceService {
     private lastTarget: { ompSessionId: string; at: number } | null = null;
     private readonly awaited = new Map<string, AwaitedReply>();
     private readonly unheard = new Map<string, VoiceEvent>();
+    /** Kept after it was heard, for "play last message". */
+    private latest: { event: VoiceEvent; at: number } | null = null;
     private readonly listeners = new Set<() => void>();
     private pollTimer: NodeJS.Timeout | undefined;
     private readonly now: () => number;
@@ -232,7 +243,11 @@ export class VoiceService {
                 this.lastTarget = { ompSessionId: decision.target.chatId, at: this.now() };
                 return done(`Now on ${decision.target.spokenName}.`, decision.target);
             case 'read_reply':
-                return this.readReply(transcript, decision.target, happyByOmpId, index, listen, done);
+                return await this.readReply(transcript, decision.target, happyByOmpId, index, listen, done);
+            case 'replay_last':
+                return await this.replayLast(transcript);
+            case 'overview':
+                return await this.overview(transcript, decision.target);
         }
 
         let model: OmpModelOption | null = null;
@@ -253,14 +268,72 @@ export class VoiceService {
         return { transcript, say: said, next: 'confirm', dialogId: this.dialog.id, happySessionId: chat?.happySessionId };
     }
 
-    private readReply(
+    /** The last reply that was announced, or the newest one in any chat when that was a while ago. */
+    async replayLast(transcript = ''): Promise<TurnResult> {
+        const { chats, happyByOmpId } = await this.loadChats();
+        if (this.latest && this.now() - this.latest.at < REPLAY_WINDOW_MS) return this.play(this.latest.event, transcript, happyByOmpId);
+        const chat = chats.find((item) => item.lastReply);
+        const happySessionId = chat && happyByOmpId.get(chat.ompSessionId)?.happySessionId;
+        if (!chat || !happySessionId) return { transcript, say: 'There are no replies yet.', next: 'done' };
+        const name = speakableTitle(chat.title);
+        const say = `${name}: ${await this.toSpeech(chat.lastReply)}`;
+        return this.play({ id: randomUUID(), kind: 'reply', happySessionId, name, say }, transcript, happyByOmpId);
+    }
+
+    /** Says what the working chats are doing and what just finished, or how one chat is getting on. */
+    async overview(transcript = '', target: Target | null = null): Promise<TurnResult> {
+        const { chats, happyByOmpId, index } = await this.loadChats(Number.POSITIVE_INFINITY);
+        const known = await Promise.all(chats
+            .filter((chat) => !target || chat.ompSessionId === target.chatId)
+            .map(async (chat) => {
+                const file = index?.sessionFile(chat.ompSessionId) ?? null;
+                const changedAt = file ? await stat(file).then((info) => info.mtimeMs, () => 0) : chat.lastActiveAt;
+                return { chat, file, changedAt };
+            }));
+        const relevant = known
+            .filter(({ chat, changedAt }) => target || chat.busy || this.now() - changedAt < OVERVIEW_WINDOW_MS)
+            .sort((a, b) => b.changedAt - a.changedAt)
+            .slice(0, OVERVIEW_CHATS);
+        if (relevant.length === 0) {
+            return { transcript, say: 'Nothing is running, and nothing finished in the last half hour.', next: 'done' };
+        }
+        const reports = await Promise.all(relevant.map(async ({ chat, file, changedAt }) => {
+            const activity = file ? await readActivity(file).catch(() => null) : null;
+            const quietMs = this.now() - changedAt;
+            const waitingFor = happyByOmpId.get(chat.ompSessionId)?.waitingFor;
+            const working = chat.busy || (activity?.unfinished === true && quietMs < STALLED_AFTER_MS);
+            const state = waitingFor ? `waiting for the user to answer: ${waitingFor}`
+                : working ? 'working now'
+                    : `done, last active ${Math.max(Math.round(quietMs / 60_000), 0)} minutes ago`;
+            return { name: speakableTitle(chat.title), state, steps: activity?.steps ?? chat.recentPrompts.map((prompt) => `User: ${prompt}`) };
+        }));
+        if (target) this.lastTarget = { ompSessionId: target.chatId, at: this.now() };
+        const spoken = await this.condense(
+            'Tell a developer wearing headphones what their AI coding chats are doing. You get each chat\'s name, its state and its latest steps, oldest first. '
+            + 'For each chat, say what it is doing now and what it finished just before. Start with the ones that are working or waiting for an answer. '
+            + 'Say only what the steps show. Use short names for the chats and plain spoken sentences, at most 75 words in total. No code, file paths, commands or lists.',
+            reports.map(({ name, state, steps }) => `# ${name}\nState: ${state}\n${steps.join('\n')}`).join('\n\n'),
+        );
+        return { transcript, say: spoken ?? reports.map(({ name, state }) => `${name}: ${state}.`).join(' '), next: 'done' };
+    }
+
+    private play(event: VoiceEvent, transcript: string, happyByOmpId: Map<string, HappyChat>): TurnResult {
+        this.markHeard(event.id);
+        this.latest = { event, at: this.now() };
+        // An answer to what was played goes to the same chat.
+        const chat = [...happyByOmpId.values()].find((item) => item.happySessionId === event.happySessionId);
+        if (chat) this.lastTarget = { ompSessionId: chat.ompSessionId, at: this.now() };
+        return { transcript, say: event.say, next: 'done', happySessionId: event.happySessionId };
+    }
+
+    private async readReply(
         transcript: string,
         target: Target | null,
         happyByOmpId: Map<string, HappyChat>,
         index: ChatIndex | null,
         listen: (question: string) => TurnResult,
         done: (say: string, target?: Target) => TurnResult,
-    ): TurnResult {
+    ): Promise<TurnResult> {
         const targetHappyId = target ? happyByOmpId.get(target.chatId)?.happySessionId : undefined;
         const waiting = targetHappyId
             ? [this.unheard.get(targetHappyId)].filter((event) => event !== undefined)
@@ -269,15 +342,10 @@ export class VoiceService {
             return listen(`${waiting.length} replies: ${waiting.map((event) => event.name).join(', ')}. Which one?`);
         }
         const [event] = waiting;
-        if (event) {
-            this.markHeard(event.id);
-            const chat = [...happyByOmpId.values()].find((item) => item.happySessionId === event.happySessionId);
-            if (chat) this.lastTarget = { ompSessionId: chat.ompSessionId, at: this.now() };
-            return { transcript, say: event.say, next: 'done', happySessionId: event.happySessionId };
-        }
-        if (!target) return done('No new replies.');
-        const last = index?.chatsById([target.chatId])[0]?.lastReply;
-        return done(last ? `${target.spokenName}: ${last.slice(0, 600)}` : `${target.spokenName} has no reply yet.`, target);
+        if (event) return this.play(event, transcript, happyByOmpId);
+        if (!target) return await this.replayLast(transcript);
+        const last = index?.chatsById([target.chatId], this.now())[0]?.lastReply;
+        return done(last ? `${target.spokenName}: ${await this.toSpeech(last)}` : `${target.spokenName} has no reply yet.`, target);
     }
 
     private async execute(decision: Executable): Promise<string> {
@@ -396,18 +464,29 @@ export class VoiceService {
     }
 
     private publish(wait: AwaitedReply, kind: VoiceEvent['kind'], say: string): void {
-        this.unheard.set(wait.happySessionId, { id: randomUUID(), kind, happySessionId: wait.happySessionId, name: wait.name, say });
+        const event: VoiceEvent = { id: randomUUID(), kind, happySessionId: wait.happySessionId, name: wait.name, say };
+        this.unheard.set(wait.happySessionId, event);
+        this.latest = { event, at: this.now() };
         for (const listener of this.listeners) listener();
     }
 
     private async toSpeech(reply: string): Promise<string> {
         const plain = reply.replace(/```[\s\S]*?```/g, ' ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_`#>|]+/g, '').replace(/\s+/g, ' ').trim();
         if (plain.length > 0 && plain.length <= SHORT_REPLY_CHARS) return plain;
+        const spoken = await this.condense(
+            'Shorten an AI coding assistant\'s reply so it can be heard through headphones. Two or three plain sentences, at most 60 words. Lead with the result, then anything the listener must decide or do. Say what the reply says and add nothing. No code, file paths, links or lists.',
+            reply.slice(0, 12_000),
+        );
+        return spoken ?? `${plain.slice(0, SHORT_REPLY_CHARS)}. The rest is in the chat.`;
+    }
+
+    /** Null when the model did not answer. */
+    private async condense(system: string, user: string): Promise<string | null> {
         try {
             const raw = await this.deps.runToolCall({
                 model: SPOKEN_REPLY_MODEL,
-                system: 'Shorten an AI coding assistant\'s reply so it can be heard through headphones. Two or three plain sentences, at most 60 words. Lead with the result, then anything the listener must decide or do. Say what the reply says and add nothing. No code, file paths, links or lists.',
-                user: reply.slice(0, 12_000),
+                system,
+                user,
                 toolName: 'speak',
                 toolDescription: 'Records the spoken version.',
                 inputSchema: {
@@ -416,8 +495,8 @@ export class VoiceService {
             });
             return spokenReplySchema.parse(raw).spoken;
         } catch (error) {
-            logger.debug('[voice] Could not shorten a reply', error);
-            return `${plain.slice(0, SHORT_REPLY_CHARS)}. The rest is in the chat.`;
+            logger.debug('[voice] Could not write a spoken version', error);
+            return null;
         }
     }
 
@@ -427,11 +506,11 @@ export class VoiceService {
         return latest?.ompSessionId ?? null;
     }
 
-    private async loadChats(): Promise<{ chats: RouterChat[]; happyByOmpId: Map<string, HappyChat>; index: ChatIndex | null }> {
+    private async loadChats(limit = CANDIDATE_LIMIT): Promise<{ chats: RouterChat[]; happyByOmpId: Map<string, HappyChat>; index: ChatIndex | null }> {
         const [happyChats, index] = await Promise.all([this.deps.listChats(), this.deps.index()]);
         const happyByOmpId = new Map(happyChats.map((chat) => [chat.ompSessionId, chat]));
         const ompIdByHappyId = new Map(happyChats.map((chat) => [chat.happySessionId, chat.ompSessionId]));
-        const summaries = index?.chatsById([...happyByOmpId.keys()]) ?? [];
+        const summaries = index?.chatsById([...happyByOmpId.keys()], this.now()) ?? [];
         // A chat started by voice is indexed after its first reply. Until then it is described from its metadata.
         const latest = this.lastTarget && !index?.has(this.lastTarget.ompSessionId)
             ? happyByOmpId.get(this.lastTarget.ompSessionId)
@@ -447,7 +526,7 @@ export class VoiceService {
         }
         const chats = summaries
             .sort((a, b) => b.lastActiveAt - a.lastActiveAt)
-            .slice(0, CANDIDATE_LIMIT)
+            .slice(0, limit)
             .map((summary): RouterChat => {
                 const chat = happyByOmpId.get(summary.ompSessionId);
                 return {

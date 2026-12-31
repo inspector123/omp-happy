@@ -673,7 +673,7 @@ export const pl: TranslationStructure = {
         computer: 'Komputer',
         noComputer: 'Żaden komputer nie jest online.',
         stem: 'Trzonek AirPods do głosu',
-        stemFooter: 'Drugi trzonek przełącza kontrolę hałasu.',
+        stemFooter: 'Przytrzymaj, a potem ściśnij raz, aby usłyszeć ostatnią odpowiedź, lub dwa razy, aby dowiedzieć się, co robią czaty. Drugi trzonek przełącza kontrolę hałasu.',
         left: 'Lewy',
         right: 'Prawy',
         currentlyOn: ({ name }: { name: string }) => `Teraz na ${name}`,

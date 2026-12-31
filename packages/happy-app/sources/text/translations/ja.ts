@@ -658,7 +658,7 @@ export const ja: TranslationStructure = {
         computer: 'コンピューター',
         noComputer: 'オンラインのコンピューターがありません。',
         stem: '音声に使うAirPodsの軸',
-        stemFooter: 'もう一方の軸でノイズコントロールを切り替えます。',
+        stemFooter: '長押ししてから1回押すと最後の返信、2回押すとチャットの進行状況を読み上げます。もう一方の軸でノイズコントロールを切り替えます。',
         left: '左',
         right: '右',
         currentlyOn: ({ name }: { name: string }) => `現在のコンピューター: ${name}`,

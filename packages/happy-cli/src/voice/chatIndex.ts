@@ -87,6 +87,13 @@ export class ChatIndex {
         return this.db.prepare('SELECT 1 FROM sessions WHERE id = ? LIMIT 1').get(ompSessionId) !== undefined;
     }
 
+    /** Path of the chat's OMP session file, which OMP also writes during a run. */
+    sessionFile(ompSessionId: string): string | null {
+        const row = this.db.prepare("SELECT file FROM sessions WHERE id = ? AND agent = '' AND missing = 0 LIMIT 1")
+            .get(ompSessionId) as unknown as { file: string } | undefined;
+        return row?.file ?? null;
+    }
+
     /** Keyword search over titles, prompts and replies, best match first. */
     search(keywords: string, { limit, asOf = Date.now() }: RecentChatOptions): ChatSummary[] {
         const terms = keywords.match(/[\p{L}\p{N}]+/gu) ?? [];

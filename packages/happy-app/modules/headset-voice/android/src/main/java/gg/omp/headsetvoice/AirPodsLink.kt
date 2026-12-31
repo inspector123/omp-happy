@@ -23,6 +23,7 @@ import java.util.concurrent.TimeUnit
 internal class AirPodsLink(
   private val voiceStem: () -> Stem,
   private val onHold: () -> Unit,
+  private val onSqueeze: (count: Int) -> Unit,
   private val onState: (State, String?) -> Unit,
 ) {
   enum class Stem(val code: Byte) { LEFT(0x01), RIGHT(0x02) }
@@ -57,6 +58,9 @@ internal class AirPodsLink(
     writer.shutdown()
     worker.shutdown()
   }
+
+  /** While on, one and two squeezes come here instead of controlling playback. */
+  fun catchSqueezes(on: Boolean) = send(control(STEM_CONFIG, if (on) HOLD_AND_SQUEEZE_BITS else HOLD_BIT))
 
   private fun run(device: BluetoothDevice) {
     if (target !== device) return
@@ -98,9 +102,17 @@ internal class AirPodsLink(
   private fun handle(packet: ByteArray) {
     if (packet.size < 8 || packet[0] != 0x04.toByte() || packet[2] != 0x04.toByte()) return
     when (packet[4]) {
-      OP_STEM_PRESS -> if (packet[6] == PRESS_HOLD) {
-        Log.i(TAG, "Stem hold: ${if (packet[7] == Stem.LEFT.code) "left" else "right"}")
-        if (packet[7] == voiceStem().code) onHold() else cycleNoiseControl()
+      OP_STEM_PRESS -> when (packet[6]) {
+        PRESS_HOLD -> {
+          Log.i(TAG, "Stem hold: ${if (packet[7] == Stem.LEFT.code) "left" else "right"}")
+          if (packet[7] == voiceStem().code) onHold() else cycleNoiseControl()
+        }
+        PRESS_ONCE, PRESS_TWICE -> {
+          val count = if (packet[6] == PRESS_ONCE) 1 else 2
+          Log.i(TAG, "Stem squeezed: $count")
+          onSqueeze(count)
+        }
+        else -> Unit
       }
       OP_CONTROL -> when (packet[6]) {
         LISTENING_MODE -> noiseMode = packet[7]
@@ -171,10 +183,13 @@ internal class AirPodsLink(
     private const val OP_CONTROL: Byte = 0x09
     private const val OP_STEM_PRESS: Byte = 0x19
     private const val PRESS_HOLD: Byte = 0x08
+    private const val PRESS_ONCE: Byte = 0x05
+    private const val PRESS_TWICE: Byte = 0x06
     private const val LISTENING_MODE: Byte = 0x0D
     private const val LISTENING_MODE_CYCLE: Byte = 0x1A
     private const val STEM_CONFIG: Byte = 0x39
     private const val HOLD_BIT: Byte = 0x08
+    private const val HOLD_AND_SQUEEZE_BITS: Byte = 0x0B
 
     private const val MODE_NOISE_CANCELLATION: Byte = 2
     private val NOISE_MODES = byteArrayOf(2, 3, 4, 1)

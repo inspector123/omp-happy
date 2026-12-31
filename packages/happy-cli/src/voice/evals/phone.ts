@@ -6,6 +6,7 @@
  *   ... phone.ts commit <dialogId>
  *   ... phone.ts answer <dialogId> "no, the metronome one"
  *   ... phone.ts events
+ *   ... phone.ts command overview     or replay
  *   ... phone.ts speak marin "BMW brakes, sending."
  */
 import { randomUUID } from 'node:crypto';
@@ -25,6 +26,7 @@ const requests: Record<string, () => { header: Record<string, unknown>; body?: B
     answer: () => ({ header: { type: 'turn', text: second, answering: first } }),
     commit: () => ({ header: { type: 'commit', dialogId: first } }),
     events: () => ({ header: { type: 'events', known: [] } }),
+    command: () => ({ header: { type: 'command', command: first } }),
     heard: () => ({ header: { type: 'heard', eventId: first } }),
     speak: () => ({ header: { type: 'speak', voice: first, text: second } }),
 };

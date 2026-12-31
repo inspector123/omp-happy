@@ -80,6 +80,7 @@ class HeadsetVoiceService : Service() {
       current = { current },
       voice = { settings.voice },
       onError = { message -> update { copy(lastError = message) } },
+      catchSqueezes = { airPods.catchSqueezes(it) },
       whileAwake = { block ->
         wakeLock.acquire(WAKE_LOCK_MS)
         try {
@@ -92,6 +93,7 @@ class HeadsetVoiceService : Service() {
     airPods = AirPodsLink(
       voiceStem = { settings.voiceStem },
       onHold = ::hold,
+      onSqueeze = { session.onSqueeze(it) },
       onState = { state, error -> update { copy(airPods = state.name.lowercase(), airPodsError = error) } },
     )
   }
@@ -99,8 +101,9 @@ class HeadsetVoiceService : Service() {
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     val selected = intent?.getStringExtra(EXTRA_COMPUTER)
     val preview = intent?.getStringExtra(EXTRA_PREVIEW)
+    val command = intent?.getStringExtra(EXTRA_COMMAND)
     if (selected != null) settings.currentComputerId = selected
-    if (intent?.action == ACTION_STOP || ((selected != null || preview != null) && !status.running)) {
+    if (intent?.action == ACTION_STOP || ((selected != null || preview != null || command != null) && !status.running)) {
       stopSelf()
       return START_NOT_STICKY
     }
@@ -110,6 +113,10 @@ class HeadsetVoiceService : Service() {
     }
     if (preview != null) {
       session.preview(preview)
+      return START_STICKY
+    }
+    if (command != null) {
+      session.onCommand(VoiceSession.Command.valueOf(command))
       return START_STICKY
     }
     val firstStart = !status.running
@@ -276,6 +283,13 @@ class HeadsetVoiceService : Service() {
       .setContentText(if (microphone) "Hold your headset control to talk to a chat" else "Open Happy to turn the microphone back on")
       .setContentIntent(open)
       .setOngoing(true)
+    if (currentComputer != null) {
+      for (command in VoiceSession.Command.entries) {
+        val intent = Intent(this, HeadsetVoiceService::class.java).putExtra(EXTRA_COMMAND, command.name)
+        val run = PendingIntent.getService(this, COMMAND_REQUEST_CODE + command.ordinal, intent, PendingIntent.FLAG_IMMUTABLE)
+        builder.addAction(Notification.Action.Builder(null, command.label, run).build())
+      }
+    }
     if (currentComputer != null && computers.size > 1) {
       val next = computers[(computers.indexOf(currentComputer) + 1) % computers.size]
       val select = PendingIntent.getService(this, 1, selectIntent(this, next.id), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -305,6 +319,8 @@ class HeadsetVoiceService : Service() {
     private const val ACTION_HOLD = "gg.omp.headsetvoice.HOLD"
     private const val EXTRA_COMPUTER = "computer"
     private const val EXTRA_PREVIEW = "preview"
+    private const val EXTRA_COMMAND = "command"
+    private const val COMMAND_REQUEST_CODE = 10
 
     @Volatile var status = Status()
       private set(value) {
