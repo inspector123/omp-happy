@@ -660,6 +660,8 @@ export const es: TranslationStructure = {
         stemFooter: 'El otro tallo cambia el control de ruido.',
         left: 'Izquierdo',
         right: 'Derecho',
+        currentlyOn: ({ name }: { name: string }) => `Ahora en ${name}`,
+        speed: 'Velocidad de la voz',
         status: 'Estado',
         connected: 'Conectado',
         connecting: 'Conectando',

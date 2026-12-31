@@ -659,6 +659,8 @@ export const en = {
         stemFooter: 'The other stem switches noise control.',
         left: 'Left',
         right: 'Right',
+        currentlyOn: ({ name }: { name: string }) => `Currently on ${name}`,
+        speed: 'Speaking speed',
         status: 'Status',
         connected: 'Connected',
         connecting: 'Connecting',

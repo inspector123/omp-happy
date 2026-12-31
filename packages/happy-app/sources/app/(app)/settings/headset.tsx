@@ -7,33 +7,40 @@ import { ItemGroup } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
 import { Switch } from '@/components/Switch';
 import {
-    disableHeadsetVoice, enableHeadsetVoice, startHeadsetConversation, useHeadsetVoiceStatus, type HeadsetStem,
+    disableHeadsetVoice, enableHeadsetVoice, getSpeechRatePercent, hasVoiceControl, setSpeechRatePercent, startHeadsetConversation,
+    useHeadsetVoiceStatus, type HeadsetStem,
 } from '@/headsetVoice/headsetVoice';
 import { useHappyAction } from '@/hooks/useHappyAction';
 import { Modal } from '@/modal';
 import { useAllMachines, useLocalSetting } from '@/sync/storage';
 import { t } from '@/text';
 import { HappyError } from '@/utils/errors';
-import { machineDisplayName } from '@/utils/machineUtils';
+import { machineAccount, machineDisplayName } from '@/utils/machineUtils';
 
 const STEMS: HeadsetStem[] = ['left', 'right'];
+const SPEECH_RATE_PERCENTS = [75, 100, 125, 150, 175];
 
 export default React.memo(function HeadsetVoiceSettingsScreen() {
     const { theme } = useUnistyles();
     const saved = useLocalSetting('headsetVoice');
     const status = useHeadsetVoiceStatus();
-    // Computers without the voice service would only answer with an error.
-    const machines = useAllMachines().filter((machine) => machine.metadata?.voiceControl === true);
-    const [choice, setChoice] = React.useState<{ machineId: string; stem: HeadsetStem } | null>(null);
-    const machineId = choice?.machineId ?? saved?.machineId ?? machines[0]?.id;
-    const stem = choice?.stem ?? saved?.stem ?? 'right';
+    const machines = useAllMachines().filter(hasVoiceControl);
+    const [speechRate, setSpeechRate] = React.useState(getSpeechRatePercent);
+    const enabled = saved !== null;
+    // Used while voice is off. Afterwards the service knows the current computer.
+    const [draft, setDraft] = React.useState<{ machineId?: string; stem?: HeadsetStem }>({});
+    const machineId = saved ? status?.computer ?? saved.machineId : draft.machineId ?? machines[0]?.id;
+    const stem = saved?.stem ?? draft.stem ?? 'right';
+    const current = machines.find((machine) => machine.id === machineId);
 
+    const target = React.useRef({ machineId, stem });
     const [applying, apply] = useHappyAction(async () => {
-        if (!machineId) {
+        const machine = machines.find(({ id }) => id === target.current.machineId);
+        if (!machine) {
             Modal.alert(t('common.error'), t('headsetVoice.noComputer'));
             return;
         }
-        const result = await enableHeadsetVoice(machineId, stem).catch((error: unknown) => {
+        const result = await enableHeadsetVoice(machine, target.current.stem).catch((error: unknown) => {
             console.error('[headset voice] Could not turn on', error);
             throw new HappyError(t('headsetVoice.setupFailed'), true);
         });
@@ -47,11 +54,12 @@ export default React.memo(function HeadsetVoiceSettingsScreen() {
         }
     });
 
-    // A new computer or stem takes effect right away while voice is on.
-    const enabled = saved !== null;
-    React.useEffect(() => {
-        if (enabled && choice) apply();
-    }, [choice]);
+    /** Takes effect right away while voice is on. */
+    const choose = (change: { machineId?: string; stem?: HeadsetStem }): void => {
+        setDraft((previous) => ({ ...previous, ...change }));
+        target.current = { machineId, stem, ...change };
+        if (enabled) apply();
+    };
 
     const airPods = status?.airPods ?? 'disconnected';
     const checkmark = <Ionicons name="checkmark" size={20} color={theme.colors.header.tint} />;
@@ -63,7 +71,14 @@ export default React.memo(function HeadsetVoiceSettingsScreen() {
                     icon={<Ionicons name="headset-outline" size={29} color="#34C759" />}
                     loading={applying}
                     rightElement={
-                        <Switch value={enabled} onValueChange={(value) => (value ? apply() : disableHeadsetVoice())} />
+                        <Switch
+                            value={enabled}
+                            onValueChange={(value) => {
+                                if (!value) return disableHeadsetVoice();
+                                target.current = { machineId, stem };
+                                apply();
+                            }}
+                        />
                     }
                     showChevron={false}
                 />
@@ -77,14 +92,15 @@ export default React.memo(function HeadsetVoiceSettingsScreen() {
                 )}
             </ItemGroup>
 
-            <ItemGroup title={t('headsetVoice.computer')}>
+            <ItemGroup title={enabled && current ? t('headsetVoice.currentlyOn', { name: machineDisplayName(current) }) : t('headsetVoice.computer')}>
                 {machines.length === 0 && <Item title={t('headsetVoice.noComputer')} showChevron={false} />}
                 {machines.map((machine) => (
                     <Item
                         key={machine.id}
                         title={machineDisplayName(machine)}
+                        subtitle={machineAccount(machine)}
                         rightElement={machine.id === machineId ? checkmark : undefined}
-                        onPress={() => setChoice({ machineId: machine.id, stem })}
+                        onPress={() => choose({ machineId: machine.id })}
                         showChevron={false}
                     />
                 ))}
@@ -96,7 +112,22 @@ export default React.memo(function HeadsetVoiceSettingsScreen() {
                         key={option}
                         title={option === 'left' ? t('headsetVoice.left') : t('headsetVoice.right')}
                         rightElement={option === stem ? checkmark : undefined}
-                        onPress={() => machineId && setChoice({ machineId, stem: option })}
+                        onPress={() => choose({ stem: option })}
+                        showChevron={false}
+                    />
+                ))}
+            </ItemGroup>
+
+            <ItemGroup title={t('headsetVoice.speed')}>
+                {SPEECH_RATE_PERCENTS.map((percent) => (
+                    <Item
+                        key={percent}
+                        title={`${percent / 100}×`}
+                        rightElement={percent === speechRate ? checkmark : undefined}
+                        onPress={() => {
+                            setSpeechRatePercent(percent);
+                            setSpeechRate(percent);
+                        }}
                         showChevron={false}
                     />
                 ))}

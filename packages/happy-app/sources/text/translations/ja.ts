@@ -661,6 +661,8 @@ export const ja: TranslationStructure = {
         stemFooter: 'もう一方の軸でノイズコントロールを切り替えます。',
         left: '左',
         right: '右',
+        currentlyOn: ({ name }: { name: string }) => `現在のコンピューター: ${name}`,
+        speed: '読み上げ速度',
         status: '状態',
         connected: '接続済み',
         connecting: '接続中',

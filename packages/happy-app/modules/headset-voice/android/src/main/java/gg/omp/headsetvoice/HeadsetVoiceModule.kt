@@ -19,12 +19,17 @@ class HeadsetVoiceModule : Module() {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) describe(HeadsetVoiceService.status) else emptyMap()
     }
 
-    /** Must run while the app is on screen, or Android withholds the microphone. */
-    Function("start") { urls: List<String>, key: String, stem: String ->
+    /** Turns voice on, or switches to this computer. Must run while the app is on screen, or Android withholds the microphone. */
+    Function("start") { computer: ComputerRecord, stem: String ->
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        VoiceSettings(context).save(urls, key, stem)
+        VoiceSettings(context).enable(computer, stem)
         HeadsetVoiceService.start(context)
       }
+    }
+
+    /** Makes another computer available without switching to it. */
+    Function("addComputer") { computer: ComputerRecord ->
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && VoiceSettings(context).add(computer)) HeadsetVoiceService.start(context)
     }
 
     /** Starts again with the saved settings. Also needs the app on screen. */
@@ -38,6 +43,11 @@ class HeadsetVoiceModule : Module() {
         HeadsetVoiceService.stop(context)
       }
     }
+
+    Function("getSpeechRatePercent") { VoiceSettings(context).speechRatePercent }
+
+    /** Takes effect with the next sentence. */
+    Function("setSpeechRatePercent") { percent: Int -> VoiceSettings(context).speechRatePercent = percent }
 
     Function("hold") {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) HeadsetVoiceService.hold(context)
@@ -59,6 +69,7 @@ class HeadsetVoiceModule : Module() {
     "microphone" to status.microphone,
     "airPods" to status.airPods,
     "airPodsError" to status.airPodsError,
+    "computer" to status.computer,
     "workstation" to status.workstation,
     "lastError" to status.lastError,
   )

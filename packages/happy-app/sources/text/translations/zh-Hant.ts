@@ -660,6 +660,8 @@ export const zhHant: TranslationStructure = {
         stemFooter: '另一側耳機柄用於切換降噪模式。',
         left: '左',
         right: '右',
+        currentlyOn: ({ name }: { name: string }) => `目前：${name}`,
+        speed: '語速',
         status: '狀態',
         connected: '已連線',
         connecting: '正在連線',

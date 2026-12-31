@@ -111,6 +111,8 @@ Hold a headset control, speak after the tone, and the message goes to the matchi
 
 Turn it on in the app under Settings, Headset Voice. That starts the voice server inside the Happy daemon on port 40010 and hands the phone its encryption key through the existing encrypted connection. The phone tries the computer's home network address first, then its Tailscale address.
 
+Every online computer that runs this version of the Happy daemon is listed there with its login and host name. New messages go to the current one. Tap another computer to switch, or use the button on the voice notification. Replies are read out from all of them, while chat names and "read it" apply to the current one. The same screen sets the speaking speed.
+
 Transcription uses OpenAI `gpt-transcribe`. Put an API key in `~/.omp-happy/openai.key`, or set `openaiKeyFile` in `~/.omp-happy/voice.json` to a file that contains an `OPENAI_API_KEY=` line. Routing uses the models OMP is logged in to; `HAPPY_VOICE_ROUTER_MODEL` picks another one.
 
 | Say | Result |

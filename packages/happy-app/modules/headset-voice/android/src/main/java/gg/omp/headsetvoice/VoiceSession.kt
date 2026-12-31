@@ -10,7 +10,7 @@ import java.util.concurrent.TimeUnit
 @RequiresApi(Build.VERSION_CODES.S)
 internal class VoiceSession(
   private val audio: VoiceAudio,
-  private val channel: () -> VoiceChannel?,
+  private val current: () -> VoiceComputer?,
   private val onError: (String?) -> Unit,
   private val whileAwake: (block: () -> Unit) -> Unit,
 ) {
@@ -28,7 +28,7 @@ internal class VoiceSession(
       Phase.IDLE -> {
         if (audio.isInCall) return
         phase = Phase.THINKING
-        executor.execute { guarded { converse() } }
+        executor.execute { guarded { converse(current() ?: throw IllegalStateException("Voice is not set up. Open Happy.")) } }
       }
       Phase.RECORDING -> audio.finishRecording()
       Phase.SPEAKING -> {
@@ -39,8 +39,8 @@ internal class VoiceSession(
     }
   }
 
-  fun announce(event: VoiceEvent) {
-    executor.execute { guarded { deliver(event) } }
+  fun announce(event: VoiceEvent, from: VoiceComputer) {
+    executor.execute { guarded { deliver(event, from) } }
   }
 
   /** Forgets earlier chimes, so waiting replies are announced again when the headset returns. */
@@ -63,7 +63,7 @@ internal class VoiceSession(
       runCatching {
         audio.begin(withMicrophone = false)
         audio.play(VoiceAudio.Tone.FAILED)
-        say(if (error is WorkstationUnreachable) "I can't reach your workstation." else "That didn't work. ${error.message.orEmpty()}")
+        say(if (error is ComputerUnreachable) error.message.orEmpty() else "That didn't work. ${error.message.orEmpty()}")
       }
     } finally {
       audio.end()
@@ -71,8 +71,8 @@ internal class VoiceSession(
     }
   }
 
-  private fun converse() {
-    val channel = channel() ?: throw IllegalStateException("Voice is not set up. Open Happy.")
+  private fun converse(computer: VoiceComputer) {
+    val channel = computer.channel
     audio.begin(withMicrophone = true)
     phase = Phase.RECORDING
     var recording = audio.record(START_TIMEOUT_MS, readyTone = true) ?: return
@@ -109,10 +109,10 @@ internal class VoiceSession(
     audio.play(VoiceAudio.Tone.SENT)
   }
 
-  private fun deliver(event: VoiceEvent) {
+  private fun deliver(event: VoiceEvent, from: VoiceComputer) {
     if (event.id in announced) return
     if (audio.isInCall) {
-      executor.schedule({ guarded { deliver(event) } }, CALL_RETRY_S, TimeUnit.SECONDS)
+      executor.schedule({ guarded { deliver(event, from) } }, CALL_RETRY_S, TimeUnit.SECONDS)
       return
     }
     announced += event.id
@@ -123,12 +123,12 @@ internal class VoiceSession(
     audio.begin(withMicrophone = false)
     audio.play(if (event.kind == "question") VoiceAudio.Tone.QUESTION else VoiceAudio.Tone.REPLY)
     held = false
-    say(event.say)
-    channel()?.markHeard(event.id)
+    say(if (from.id == current()?.id) event.say else "On ${from.name}. ${event.say}")
+    from.channel.markHeard(event.id)
     // A hold during the reply cuts it off to answer.
     if (held) {
       held = false
-      converse()
+      converse(from)
     }
   }
 

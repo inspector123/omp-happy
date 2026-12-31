@@ -676,6 +676,8 @@ export const ru: TranslationStructure = {
         stemFooter: 'Другая ножка переключает режим шума.',
         left: 'Левая',
         right: 'Правая',
+        currentlyOn: ({ name }: { name: string }) => `Сейчас на ${name}`,
+        speed: 'Скорость речи',
         status: 'Состояние',
         connected: 'Подключено',
         connecting: 'Подключение',

@@ -659,6 +659,8 @@ export const pt: TranslationStructure = {
         stemFooter: 'A outra haste muda o controlo de ruído.',
         left: 'Esquerda',
         right: 'Direita',
+        currentlyOn: ({ name }: { name: string }) => `Agora em ${name}`,
+        speed: 'Velocidade da voz',
         status: 'Estado',
         connected: 'Ligado',
         connecting: 'A ligar',

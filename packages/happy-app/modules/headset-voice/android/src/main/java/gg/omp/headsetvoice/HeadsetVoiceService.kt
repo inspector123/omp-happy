@@ -43,8 +43,10 @@ class HeadsetVoiceService : Service() {
   private lateinit var audio: VoiceAudio
   private lateinit var airPods: AirPodsLink
   private lateinit var wakeLock: PowerManager.WakeLock
-  @Volatile private var channel: VoiceChannel? = null
-  @Volatile private var replies: Thread? = null
+  @Volatile private var computers: List<VoiceComputer> = emptyList()
+  @Volatile private var replyListeners: List<ReplyListener> = emptyList()
+  private val current: VoiceComputer?
+    get() = settings.currentComputerId.let { id -> computers.firstOrNull { it.id == id } } ?: computers.firstOrNull()
 
   private val bluetoothChanges = object : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -54,15 +56,15 @@ class HeadsetVoiceService : Service() {
         BluetoothProfile.STATE_CONNECTED -> airPods.connect(device)
         BluetoothProfile.STATE_DISCONNECTED -> {
           airPods.disconnect()
-          status = status.copy(airPods = "disconnected")
+          update { copy(airPods = "disconnected") }
         }
       }
     }
   }
 
   private val outputChanges = object : AudioDeviceCallback() {
-    override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) = updateReplyListener()
-    override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = updateReplyListener()
+    override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) = updateReplyListeners()
+    override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = updateReplyListeners()
   }
 
   override fun onBind(intent: Intent?): IBinder? = null
@@ -75,8 +77,8 @@ class HeadsetVoiceService : Service() {
     wakeLock.setReferenceCounted(false)
     session = VoiceSession(
       audio = audio,
-      channel = { channel },
-      onError = { status = status.copy(lastError = it) },
+      current = { current },
+      onError = { message -> update { copy(lastError = message) } },
       whileAwake = { block ->
         wakeLock.acquire(WAKE_LOCK_MS)
         try {
@@ -89,22 +91,33 @@ class HeadsetVoiceService : Service() {
     airPods = AirPodsLink(
       voiceStem = { settings.voiceStem },
       onHold = ::hold,
-      onState = { state, error -> status = status.copy(airPods = state.name.lowercase(), airPodsError = error) },
+      onState = { state, error -> update { copy(airPods = state.name.lowercase(), airPodsError = error) } },
     )
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    if (intent?.action == ACTION_STOP) {
+    val selected = intent?.getStringExtra(EXTRA_COMPUTER)
+    if (selected != null) settings.currentComputerId = selected
+    if (intent?.action == ACTION_STOP || (selected != null && !status.running)) {
       stopSelf()
       return START_NOT_STICKY
     }
+    if (selected != null) {
+      showCurrentComputer()
+      return START_STICKY
+    }
     val firstStart = !status.running
+    computers = settings.computers()
     if (!enterForeground()) {
       stopSelf()
       return START_NOT_STICKY
     }
-    channel = settings.createChannel()
-    if (firstStart) listen() else updateReplyListener(restart = true)
+    if (firstStart) {
+      listen()
+    } else {
+      updateReplyListeners(restart = true)
+      showCurrentComputer()
+    }
     if (intent?.action == ACTION_HOLD) hold()
     return START_STICKY
   }
@@ -114,11 +127,11 @@ class HeadsetVoiceService : Service() {
       runCatching { unregisterReceiver(bluetoothChanges) }
       getSystemService(AudioManager::class.java).unregisterAudioDeviceCallback(outputChanges)
     }
-    replies?.interrupt()
-    replies = null
+    replyListeners.forEach(ReplyListener::cancel)
+    replyListeners = emptyList()
     airPods.release()
     session.release()
-    status = Status()
+    update { Status() }
     super.onDestroy()
   }
 
@@ -134,7 +147,7 @@ class HeadsetVoiceService : Service() {
     ContextCompat.registerReceiver(this, bluetoothChanges, IntentFilter(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED), ContextCompat.RECEIVER_EXPORTED)
     getSystemService(AudioManager::class.java).registerAudioDeviceCallback(outputChanges, null)
     connectAirPods()
-    updateReplyListener()
+    updateReplyListeners()
   }
 
   @SuppressLint("MissingPermission")
@@ -154,43 +167,67 @@ class HeadsetVoiceService : Service() {
   private fun isAirPods(device: BluetoothDevice): Boolean =
     device.uuids?.contains(ParcelUuid(AirPodsLink.SERVICE_UUID)) == true
 
-  /** Keeps a connection open for replies while a headset is connected. */
-  @Synchronized
-  private fun updateReplyListener(restart: Boolean = false) {
-    val wanted = channel != null && audio.hasHeadset()
-    if (replies != null && (!wanted || restart)) {
-      replies?.interrupt()
-      replies = null
-    }
-    if (!wanted || replies != null) return
-    session.onHeadsetReturned()
-    replies = Thread({ receiveReplies() }, "voice-replies").also(Thread::start)
+  private fun showCurrentComputer() {
+    val id = current?.id
+    val link = replyListeners.firstOrNull { it.computer.id == id }?.link ?: "unknown"
+    update { copy(computer = id, workstation = link) }
+    getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(status.microphone))
   }
 
-  private fun receiveReplies() {
-    val known = mutableSetOf<String>()
-    while (replies === Thread.currentThread()) {
-      try {
-        val channel = channel ?: return
-        // The events request stays open for a while, so check the connection first.
-        if (status.workstation != "connected") {
-          channel.hello()
-          status = status.copy(workstation = "connected")
-        }
-        val events = channel.waitForEvents(known)
-        if (replies !== Thread.currentThread()) return
-        events.filter { known.add(it.id) }.forEach(session::announce)
-        known.retainAll(events.map { it.id }.toSet())
-      } catch (error: InterruptedException) {
-        return
-      } catch (error: Exception) {
-        status = status.copy(workstation = "unreachable")
+  /** Keeps a connection to each computer open for replies while a headset is connected. */
+  @Synchronized
+  private fun updateReplyListeners(restart: Boolean = false) {
+    val wanted = audio.hasHeadset()
+    if (!wanted || restart) {
+      replyListeners.forEach(ReplyListener::cancel)
+      replyListeners = emptyList()
+    }
+    if (!wanted || replyListeners.isNotEmpty()) return
+    session.onHeadsetReturned()
+    replyListeners = computers.map(::ReplyListener)
+    replyListeners.forEach(Thread::start)
+  }
+
+  private inner class ReplyListener(val computer: VoiceComputer) : Thread("voice-replies-${computer.name}") {
+    @Volatile private var cancelled = false
+    @Volatile var link = "unknown"
+      private set
+
+    fun cancel() {
+      cancelled = true
+      interrupt()
+    }
+
+    override fun run() {
+      val known = mutableSetOf<String>()
+      while (!cancelled) {
         try {
-          Thread.sleep(REPLY_RETRY_MS)
-        } catch (interrupted: InterruptedException) {
+          // The events request stays open for a while, so check the connection first.
+          if (link != "connected") {
+            computer.channel.hello()
+            report("connected")
+          }
+          val events = computer.channel.waitForEvents(known)
+          if (cancelled) return
+          events.filter { known.add(it.id) }.forEach { session.announce(it, computer) }
+          known.retainAll(events.map { it.id }.toSet())
+        } catch (error: InterruptedException) {
           return
+        } catch (error: Exception) {
+          report("unreachable")
+          try {
+            sleep(REPLY_RETRY_MS)
+          } catch (interrupted: InterruptedException) {
+            return
+          }
         }
       }
+    }
+
+    private fun report(value: String) {
+      if (cancelled) return
+      link = value
+      if (computer.id == current?.id) update { copy(workstation = value) }
     }
   }
 
@@ -199,7 +236,7 @@ class HeadsetVoiceService : Service() {
     if (hasPermission(Manifest.permission.RECORD_AUDIO)) {
       try {
         startForeground(NOTIFICATION_ID, notification(true), connected or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-        status = status.copy(running = true, microphone = true)
+        update { copy(running = true, microphone = true, computer = current?.id) }
         return true
       } catch (error: RuntimeException) {
         Log.w(TAG, "Started without the microphone: ${error.message}")
@@ -207,11 +244,11 @@ class HeadsetVoiceService : Service() {
     }
     return try {
       startForeground(NOTIFICATION_ID, notification(false), connected)
-      status = status.copy(running = true, microphone = false)
+      update { copy(running = true, microphone = false, computer = current?.id) }
       true
     } catch (error: RuntimeException) {
       Log.w(TAG, "Could not start: ${error.message}")
-      status = Status(lastError = error.message)
+      update { Status(lastError = error.message) }
       false
     }
   }
@@ -226,13 +263,19 @@ class HeadsetVoiceService : Service() {
     val open = packageManager.getLaunchIntentForPackage(packageName)?.let {
       PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_IMMUTABLE)
     }
-    return Notification.Builder(this, CHANNEL_ID)
+    val currentComputer = current
+    val builder = Notification.Builder(this, CHANNEL_ID)
       .setSmallIcon(applicationInfo.icon)
-      .setContentTitle("Headset voice")
+      .setContentTitle(if (currentComputer == null) "Headset voice" else "Headset voice on ${currentComputer.name}")
       .setContentText(if (microphone) "Hold your headset control to talk to a chat" else "Open Happy to turn the microphone back on")
       .setContentIntent(open)
       .setOngoing(true)
-      .build()
+    if (currentComputer != null && computers.size > 1) {
+      val next = computers[(computers.indexOf(currentComputer) + 1) % computers.size]
+      val select = PendingIntent.getService(this, 1, selectIntent(this, next.id), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+      builder.addAction(Notification.Action.Builder(null, "Switch to ${next.name}", select).build())
+    }
+    return builder.build()
   }
 
   data class Status(
@@ -240,6 +283,8 @@ class HeadsetVoiceService : Service() {
     val microphone: Boolean = false,
     val airPods: String = "disconnected",
     val airPodsError: String? = null,
+    /** Id of the computer that new messages go to. */
+    val computer: String? = null,
     val workstation: String = "unknown",
     val lastError: String? = null,
   )
@@ -252,6 +297,7 @@ class HeadsetVoiceService : Service() {
     private const val REPLY_RETRY_MS = 15_000L
     private const val ACTION_STOP = "gg.omp.headsetvoice.STOP"
     private const val ACTION_HOLD = "gg.omp.headsetvoice.HOLD"
+    private const val EXTRA_COMPUTER = "computer"
 
     @Volatile var status = Status()
       private set(value) {
@@ -260,11 +306,19 @@ class HeadsetVoiceService : Service() {
       }
     @Volatile var onStatus: ((Status) -> Unit)? = null
 
+    /** Several threads report changes, so each one builds on the latest status. */
+    @Synchronized private fun update(change: Status.() -> Status) {
+      status = status.change()
+    }
+
     fun start(context: Context) = context.startForegroundService(Intent(context, HeadsetVoiceService::class.java))
 
     fun stop(context: Context) {
       if (status.running) context.startService(Intent(context, HeadsetVoiceService::class.java).setAction(ACTION_STOP))
     }
+
+    private fun selectIntent(context: Context, computerId: String) =
+      Intent(context, HeadsetVoiceService::class.java).putExtra(EXTRA_COMPUTER, computerId)
 
     /** Acts as if the headset control was held. Starts the service when needed. */
     fun hold(context: Context) =

@@ -660,6 +660,8 @@ export const ca: TranslationStructure = {
         stemFooter: 'L\'altra tija canvia el control de soroll.',
         left: 'Esquerra',
         right: 'Dreta',
+        currentlyOn: ({ name }: { name: string }) => `Ara a ${name}`,
+        speed: 'Velocitat de la veu',
         status: 'Estat',
         connected: 'Connectat',
         connecting: 'Connectant',

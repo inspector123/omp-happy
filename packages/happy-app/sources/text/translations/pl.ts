@@ -676,6 +676,8 @@ export const pl: TranslationStructure = {
         stemFooter: 'Drugi trzonek przełącza kontrolę hałasu.',
         left: 'Lewy',
         right: 'Prawy',
+        currentlyOn: ({ name }: { name: string }) => `Teraz na ${name}`,
+        speed: 'Szybkość mowy',
         status: 'Stan',
         connected: 'Połączono',
         connecting: 'Łączenie',

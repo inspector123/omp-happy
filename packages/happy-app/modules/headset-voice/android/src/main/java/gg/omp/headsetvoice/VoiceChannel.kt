@@ -18,16 +18,16 @@ internal data class TurnResult(val transcript: String, val say: String, val next
 internal data class VoiceEvent(val id: String, val kind: String, val name: String, val say: String)
 
 /**
- * Encrypted requests to the voice server on the workstation. The message
+ * Encrypted requests to the voice server on a computer. The message
  * format is described in `packages/happy-cli/src/voice/voiceChannel.ts`.
  */
-internal class VoiceChannel(private val urls: List<String>, key: ByteArray) {
+internal class VoiceChannel(private val computerName: String, private val urls: List<String>, key: ByteArray) {
   private val key = SecretKeySpec(key, "AES")
   private val random = SecureRandom()
   /** Address that answered last. Tried first, so a home or Tailscale switch costs one timeout. */
   @Volatile private var preferred = urls.firstOrNull()
 
-  /** Returns when the workstation answered, and throws when it did not. */
+  /** Returns when the computer answered, and throws when it did not. */
   fun hello() {
     request(JSONObject().put("type", "hello"), timeoutMs = SHORT_TIMEOUT_MS)
   }
@@ -83,7 +83,7 @@ internal class VoiceChannel(private val urls: List<String>, key: ByteArray) {
           continue
         }
         connection.outputStream.use { it.write(sealed) }
-        if (connection.responseCode != 200) throw IOException("The workstation refused the request (${connection.responseCode})")
+        if (connection.responseCode != 200) throw IOException("$computerName refused the request (${connection.responseCode})")
         val answer = open(connection.inputStream.use { it.readBytes() })
         if (answer.optString("id") != id) throw IOException("The answer belongs to another request")
         preferred = url
@@ -93,7 +93,7 @@ internal class VoiceChannel(private val urls: List<String>, key: ByteArray) {
         connection.disconnect()
       }
     }
-    throw WorkstationUnreachable(failure)
+    throw ComputerUnreachable(computerName, failure)
   }
 
   private fun seal(header: JSONObject, body: ByteArray): ByteArray {
@@ -128,4 +128,4 @@ internal class VoiceChannel(private val urls: List<String>, key: ByteArray) {
   }
 }
 
-internal class WorkstationUnreachable(cause: Throwable?) : IOException("The workstation is not reachable", cause)
+internal class ComputerUnreachable(name: String, cause: Throwable?) : IOException("I can't reach $name.", cause)

@@ -661,6 +661,8 @@ export const zhHans: TranslationStructure = {
         stemFooter: '另一侧耳机柄用于切换降噪模式。',
         left: '左',
         right: '右',
+        currentlyOn: ({ name }: { name: string }) => `当前：${name}`,
+        speed: '语速',
         status: '状态',
         connected: '已连接',
         connecting: '正在连接',

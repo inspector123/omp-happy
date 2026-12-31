@@ -202,6 +202,7 @@ internal class VoiceAudio(private val context: Context) {
     val engine = speechEngine ?: startSpeechEngine() ?: return
     val done = CountDownLatch(1)
     speaking = done
+    engine.setSpeechRate(VoiceSettings(context).speechRatePercent / 100f)
     engine.setAudioAttributes(attributes(manager.mode == AudioManager.MODE_IN_COMMUNICATION))
     engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
       override fun onStart(utteranceId: String?) = Unit

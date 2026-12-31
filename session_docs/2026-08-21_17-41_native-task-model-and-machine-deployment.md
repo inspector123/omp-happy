@@ -181,13 +181,10 @@ Happy's OMP launcher prefers `~/.bun/bin/omp` when it exists, so new Happy-manag
 
 ## Future updates
 
-For ordinary OMP TypeScript changes pushed to `inspector123/oh-my-pi:main`, update all three machines with:
+For ordinary OMP TypeScript changes pushed to `inspector123/oh-my-pi:main`, run `git -C ~/projects/oh-my-pi pull --ff-only` on the Mac itself, and update the Linux machines with:
 
 ```bash
 ssh Z.local 'git -C ~/projects/oh-my-pi pull --ff-only'
-
-ssh vance@mac.lan \
-  'git -C ~/projects/oh-my-pi pull --ff-only'
 
 ssh jobapp@z.local \
   'git -C ~/projects/oh-my-pi pull --ff-only'

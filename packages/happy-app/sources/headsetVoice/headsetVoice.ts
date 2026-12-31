@@ -3,6 +3,8 @@ import { AppState, PermissionsAndroid, type Permission } from 'react-native';
 import { requireOptionalNativeModule, type NativeModule } from 'expo';
 import { apiSocket } from '@/sync/apiSocket';
 import { storage } from '@/sync/storage';
+import type { Machine } from '@/sync/storageTypes';
+import { machineDisplayName } from '@/utils/machineUtils';
 
 export type HeadsetStem = 'left' | 'right';
 
@@ -12,17 +14,29 @@ export interface HeadsetVoiceStatus {
     microphone: boolean;
     airPods: 'disconnected' | 'connecting' | 'connected' | 'failed';
     airPodsError: string | null;
+    /** Machine id that new messages go to. The switch in the Android notification changes it too. */
+    computer: string | null;
     workstation: 'unknown' | 'connected' | 'unreachable';
     lastError: string | null;
+}
+
+interface VoiceComputer {
+    id: string;
+    name: string;
+    urls: string[];
+    key: string;
 }
 
 declare class HeadsetVoiceNativeModule extends NativeModule<{ onStatusChange: (status: HeadsetVoiceStatus) => void }> {
     readonly isSupported: boolean;
     getStatus(): HeadsetVoiceStatus;
-    start(urls: string[], key: string, stem: HeadsetStem): void;
+    start(computer: VoiceComputer, stem: HeadsetStem): void;
+    addComputer(computer: VoiceComputer): void;
     resume(): void;
     stop(): void;
     hold(): void;
+    getSpeechRatePercent(): number;
+    setSpeechRatePercent(percent: number): void;
 }
 
 /** Android only. Null on iOS and web, and in builds made before this feature. */
@@ -45,21 +59,40 @@ const PERMISSIONS: Permission[] = [
 
 export type EnableResult = 'enabled' | 'enabled-without-transcription' | 'permission-denied';
 
-/** Turns voice on for a computer, or applies a changed computer or stem. */
-export async function enableHeadsetVoice(machineId: string, stem: HeadsetStem): Promise<EnableResult> {
+/** Computers without the voice service would only answer with an error. */
+export function hasVoiceControl(machine: Machine): boolean {
+    return machine.active && machine.metadata?.voiceControl === true;
+}
+
+async function setUpComputer(machine: Machine): Promise<{ computer: VoiceComputer; canTranscribe: boolean }> {
+    const { urls, key, canTranscribe } = await apiSocket.machineRPC<VoiceSetup, Record<string, never>>(machine.id, 'voice-setup', {});
+    return { computer: { id: machine.id, name: machineDisplayName(machine), urls, key }, canTranscribe };
+}
+
+/** Turns voice on, switches to another computer, or applies a changed stem. */
+export async function enableHeadsetVoice(machine: Machine, stem: HeadsetStem): Promise<EnableResult> {
     if (!native) throw new Error('Headset voice is not available in this build');
     const answers = await PermissionsAndroid.requestMultiple(PERMISSIONS);
     const { RECORD_AUDIO, BLUETOOTH_CONNECT } = PermissionsAndroid.PERMISSIONS;
     if (answers[RECORD_AUDIO] !== 'granted' || answers[BLUETOOTH_CONNECT] !== 'granted') return 'permission-denied';
-    const setup = await apiSocket.machineRPC<VoiceSetup, Record<string, never>>(machineId, 'voice-setup', {});
-    native.start(setup.urls, setup.key, stem);
-    storage.getState().applyLocalSettings({ headsetVoice: { machineId, stem } });
-    return setup.canTranscribe ? 'enabled' : 'enabled-without-transcription';
+    const { computer, canTranscribe } = await setUpComputer(machine);
+    native.start(computer, stem);
+    storage.getState().applyLocalSettings({ headsetVoice: { machineId: machine.id, stem } });
+    return canTranscribe ? 'enabled' : 'enabled-without-transcription';
 }
 
 export function disableHeadsetVoice(): void {
     native?.stop();
     storage.getState().applyLocalSettings({ headsetVoice: null });
+}
+
+/** Speed of the spoken replies. 100 is the voice's normal speed. */
+export function getSpeechRatePercent(): number {
+    return native?.getSpeechRatePercent() ?? 100;
+}
+
+export function setSpeechRatePercent(percent: number): void {
+    native?.setSpeechRatePercent(percent);
 }
 
 export function startHeadsetConversation(): void {
@@ -79,7 +112,8 @@ export function useHeadsetVoiceStatus(): HeadsetVoiceStatus | null {
 
 /**
  * Restarts the service whenever the app comes to the screen without it, which
- * happens after a reboot or an app update.
+ * happens after a reboot or an app update. Also keeps the service's list of
+ * computers current, so its notification can switch between them.
  */
 export function useHeadsetVoiceKeepAlive(): void {
     React.useEffect(() => {
@@ -95,4 +129,28 @@ export function useHeadsetVoiceKeepAlive(): void {
         });
         return () => subscription.remove();
     }, []);
+
+    // A string, so machine heartbeats do not render the whole app again.
+    const computers = storage((state) => state.isDataReady && state.localSettings.headsetVoice
+        ? Object.values(state.machines).filter(hasVoiceControl).map((machine) => `${machine.id} ${machineDisplayName(machine)}`).sort().join('\n')
+        : '');
+    React.useEffect(() => {
+        if (!native || !computers) return;
+        let cancelled = false;
+        void (async () => {
+            const { machines, localSettings } = storage.getState();
+            // The service makes the first computer it hears about the current one.
+            const isSaved = (machine: Machine): number => Number(machine.id === localSettings.headsetVoice?.machineId);
+            for (const machine of Object.values(machines).filter(hasVoiceControl).sort((a, b) => isSaved(b) - isSaved(a))) {
+                try {
+                    const { computer } = await setUpComputer(machine);
+                    if (cancelled || !storage.getState().localSettings.headsetVoice) return;
+                    native.addComputer(computer);
+                } catch (error) {
+                    console.warn(`[headset voice] ${machineDisplayName(machine)} did not answer`, error);
+                }
+            }
+        })();
+        return () => { cancelled = true; };
+    }, [computers]);
 }
