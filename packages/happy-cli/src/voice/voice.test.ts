@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
@@ -217,9 +217,16 @@ describe('voice service', () => {
     const addTurn = (sid: number, seq: number, at: number, text: string, reply: string): void => {
         db.prepare('INSERT INTO turns VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)').run(sid, seq, at, at + 1000, 'user', text, reply, '', '', '');
         db.prepare('UPDATE sessions SET updated_at = ? WHERE sid = ?').run(at + 1000, sid);
+        log(sid, at, 'user', text);
+        log(sid, at + 1000, 'assistant', reply);
+    };
+    const log = (sid: number, at: number, role: string, text: string, stopReason = 'stop'): void => {
+        const { file } = db.prepare('SELECT file FROM sessions WHERE sid = ?').get(sid) as { file: string };
+        appendFileSync(file, `${JSON.stringify({ type: 'message', timestamp: new Date(at).toISOString(), message: { role, stopReason, content: [{ type: 'text', text }] } })}\n`);
+        utimesSync(file, new Date(at), new Date(at));
     };
     const addChat = (sid: number, id: string, title: string): void => {
-        db.prepare("INSERT INTO sessions (sid, file, id, title, created_at, updated_at) VALUES (?, ?, ?, ?, 0, 0)").run(sid, id, id, title);
+        db.prepare("INSERT INTO sessions (sid, file, id, title, created_at, updated_at) VALUES (?, ?, ?, ?, 0, 0)").run(sid, join(folder, `${id}.jsonl`), id, title);
     };
 
     beforeEach(async () => {
@@ -236,7 +243,7 @@ describe('voice service', () => {
         addChat(1, 'a', 'Metronome');
         addChat(2, 'b', 'BMW brakes');
         addTurn(1, 1, NOW - 2 * MINUTE, 'make a metronome', 'Done.');
-        addTurn(2, 1, NOW - 30 * MINUTE, 'brakes?', 'Pads and rotors.');
+        addTurn(2, 1, NOW - 40 * MINUTE, 'brakes?', 'Pads and rotors.');
         const opened = await ChatIndex.open(file);
         if (!opened) throw new Error('index did not open');
         index = opened;
@@ -377,29 +384,44 @@ describe('voice service', () => {
         service.close();
     });
 
-    it('announces an answer although a newer message already started the next run', async () => {
-        const busy = new Set<string>();
-        deps.isBusy = (id) => busy.has(id);
+    it('announces an answer while a message that waited in line keeps the run going', async () => {
+        deps.isBusy = () => true;
         const service = new VoiceService(deps);
         await service.commit((await service.handleTranscript('make it louder')).dialogId!);
         now = NOW + 2000;
         await service.commit((await service.handleTranscript('and add a light')).dialogId!);
-        addTurn(1, 2, NOW + 1000, 'make it louder', 'It is louder now.');
-        now = NOW + 3000;
-        service.onRunFinished('happy-a');
-        busy.add('happy-a');
-        // The index can hold the unfinished text of the run that just started.
-        addTurn(1, 3, NOW + 4000, 'and add a light', 'Checking the screen.');
+        log(1, NOW + 1000, 'user', 'make it louder');
+        log(1, NOW + 2500, 'assistant', 'Checking the volume.', 'toolUse');
+        await service.collectReplies();
+        expect(service.events()).toEqual([]);
+        log(1, NOW + 3000, 'assistant', 'It is louder now.');
+        log(1, NOW + 3100, 'user', 'and add a light');
+        log(1, NOW + 4000, 'assistant', 'Checking the screen.', 'toolUse');
         now = NOW + 6000;
         await service.collectReplies();
         expect(service.events()).toMatchObject([{ say: 'Metronome: It is louder now.' }]);
         expect(await service.replayLast()).toMatchObject({ say: 'Metronome: It is louder now. It is still working on your newer message.' });
-        db.prepare("UPDATE turns SET reply = 'The light is in.', ended_at = ? WHERE seq = 3").run(NOW + 9000);
+        log(1, NOW + 9000, 'assistant', 'The light is in.');
         now = NOW + 9500;
-        service.onRunFinished('happy-a');
-        busy.delete('happy-a');
         await service.collectReplies();
         expect(service.events()).toMatchObject([{ say: 'Metronome: The light is in.' }]);
+        service.close();
+    });
+
+    it('gives one answer to messages that were answered together', async () => {
+        const service = new VoiceService(deps);
+        await service.commit((await service.handleTranscript('make it louder')).dialogId!);
+        now = NOW + 1000;
+        await service.commit((await service.handleTranscript('no, softer')).dialogId!);
+        log(1, NOW + 1000, 'user', 'make it louder');
+        log(1, NOW + 2000, 'user', 'no, softer');
+        log(1, NOW + 3000, 'assistant', 'It is softer now.');
+        const collected = vi.fn();
+        deps.saveReplies = collected;
+        await Promise.all([service.collectReplies(), service.collectReplies()]);
+        await service.collectReplies();
+        expect(service.events()).toMatchObject([{ say: 'Metronome: It is softer now.' }]);
+        expect(collected).toHaveBeenCalledTimes(1);
         service.close();
     });
 
@@ -415,27 +437,18 @@ describe('voice service', () => {
         service.close();
     });
 
-    it('still announces an answer after a restart, but not the text of a run that goes on', async () => {
+    it('still announces an answer after a restart', async () => {
         let saved: SavedReplies | null = null;
         deps.saveReplies = (replies) => { saved = structuredClone(replies); };
         deps.loadReplies = () => saved;
         const before = new VoiceService(deps);
         await before.commit((await before.handleTranscript('make it louder')).dialogId!);
         before.close();
-        const file = join(folder, 'session.jsonl');
-        const log = (role: string, stopReason: string, text: string): void => {
-            writeFileSync(file, `${JSON.stringify({ type: 'message', message: { role, stopReason, content: [{ type: 'text', text }] } })}\n`);
-            utimesSync(file, new Date(now), new Date(now));
-        };
-        db.prepare("UPDATE sessions SET file = ? WHERE id = 'a'").run(file);
-        now = NOW + 7000;
-        log('assistant', 'toolUse', 'Checking the volume.');
-        addTurn(1, 2, NOW + 5000, 'make it louder', 'Checking the volume.');
         const after = new VoiceService(deps);
+        log(1, NOW + 1000, 'user', 'make it louder');
         await after.collectReplies();
         expect(after.events()).toEqual([]);
-        log('assistant', 'stop', 'It is louder now.');
-        db.prepare("UPDATE turns SET reply = 'It is louder now.' WHERE seq = 2 AND session_sid = 1").run();
+        log(1, NOW + 2000, 'assistant', 'It is louder now.');
         await after.collectReplies();
         expect(after.events()).toMatchObject([{ say: 'Metronome: It is louder now.' }]);
         after.close();
@@ -546,6 +559,7 @@ describe('voice service', () => {
 
     it('says so when nothing is running', async () => {
         const service = new VoiceService(deps);
+        now = NOW + 60 * MINUTE;
         expect(await service.overview()).toMatchObject({ say: 'Nothing is running, and nothing finished in the last half hour.' });
         expect(deps.runToolCall).not.toHaveBeenCalled();
         service.close();

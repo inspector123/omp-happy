@@ -18,11 +18,6 @@ export interface ChatSummary {
     lastReply: string;
 }
 
-export interface FinishedReply {
-    text: string;
-    endedAt: number;
-}
-
 export interface RecentChatOptions {
     limit: number;
     /** Only use what existed before this time. The replay test sets it to a past prompt's time. */
@@ -120,31 +115,6 @@ export class ChatIndex {
             GROUP BY s.sid ORDER BY best ASC LIMIT ?
         `).all(query, asOf, query, asOf, asOf, limit) as unknown as SessionRow[];
         return rows.map((row) => this.summarize(row, asOf));
-    }
-
-    /**
-     * The chat's reply to a message sent at `sentAt`, or null while there is none.
-     * A message sent during a run is stored inside that run's turn, so this
-     * matches on the text and on the turn ending after the message was sent.
-     * Turns that ended after `endedBy` are left out.
-     */
-    replyTo(ompSessionId: string, message: string, sentAt: number, endedBy: number): FinishedReply | null {
-        const row = this.db.prepare(`
-            SELECT t.reply AS text, t.ended_at AS endedAt FROM turns t JOIN sessions s ON s.sid = t.session_sid
-            WHERE s.id = ? AND t.ended_at > ? AND t.ended_at <= ? AND instr(t.user_text, ?) > 0 AND t.reply <> ''
-            ORDER BY t.seq DESC LIMIT 1
-        `).get(ompSessionId, sentAt, endedBy, message.trim().slice(0, 80)) as unknown as FinishedReply | undefined;
-        return row ?? null;
-    }
-
-    /** The chat's newest reply. Turns that ended after `endedBy` are left out. */
-    lastReply(ompSessionId: string, endedBy: number): FinishedReply | null {
-        const row = this.db.prepare(`
-            SELECT t.reply AS text, t.ended_at AS endedAt FROM turns t JOIN sessions s ON s.sid = t.session_sid
-            WHERE s.id = ? AND t.origin = 'user' AND t.ended_at <= ? AND t.reply <> '' AND ${VISIBLE_SESSION}
-            ORDER BY t.seq DESC LIMIT 1
-        `).get(ompSessionId, endedBy) as unknown as FinishedReply | undefined;
-        return row ?? null;
     }
 
     private summarize(row: SessionRow, asOf: number): ChatSummary {

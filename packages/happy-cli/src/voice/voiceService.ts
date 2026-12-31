@@ -6,7 +6,7 @@ import type { MessageMeta } from '@/api/types';
 import type { SpawnSessionOptions, SpawnSessionResult } from '@/modules/common/registerCommonHandlers';
 import type { OmpModelOption } from '@/omp/ompModels';
 import { logger } from '@/ui/logger';
-import { readActivity } from './activity';
+import { findAnswer, lastAnswer, readActivity } from './activity';
 import type { ChatIndex } from './chatIndex';
 import type { HappyChat } from './happyChats';
 import type { RunToolCall } from './ompGateway';
@@ -53,6 +53,8 @@ const awaitedReplySchema = z.object({
     name: z.string(),
     message: z.string(),
     sentAt: z.number(),
+    /** Size of the chat's session file before the message was sent. */
+    from: z.number().default(0),
     /** Id of the last question that was announced or answered. */
     questionId: z.string().nullable(),
 });
@@ -83,8 +85,6 @@ export const savedRepliesSchema = z.object({
     awaited: z.array(awaitedReplySchema),
     unheard: z.array(voiceEventSchema),
     latest: latestSchema.nullable(),
-    /** When each chat's last run ended, by Happy session id. */
-    finishedAt: z.record(z.string(), z.number()),
 });
 
 export type SavedReplies = z.infer<typeof savedRepliesSchema>;
@@ -137,10 +137,6 @@ export class VoiceService {
     private readonly answered = new Set<string>();
     /** Kept after it was heard, for "play last message". */
     private latest: z.infer<typeof latestSchema> | null = null;
-    /** When each chat's last run ended, by Happy session id. */
-    private readonly finishedAt = new Map<string, number>();
-    /** Chats whose run ended since the service started. Whether the others are working is read from their session file. */
-    private readonly tracked = new Set<string>();
     private readonly listeners = new Set<() => void>();
     private pollTimer: NodeJS.Timeout | undefined;
     private readonly now: () => number;
@@ -152,7 +148,6 @@ export class VoiceService {
         this.awaited = saved.awaited;
         this.latest = saved.latest;
         for (const event of saved.unheard) this.unheard.set(event.happySessionId, event);
-        for (const [happySessionId, at] of Object.entries(saved.finishedAt)) this.finishedAt.set(happySessionId, at);
         if (this.awaited.length > 0) this.startPolling();
     }
 
@@ -259,9 +254,6 @@ export class VoiceService {
 
     /** Called when a chat process reports that its run ended. */
     onRunFinished(happySessionId: string): void {
-        this.finishedAt.set(happySessionId, this.now());
-        this.tracked.add(happySessionId);
-        this.save();
         if (!this.owes(happySessionId)) return;
         setTimeout(() => void this.collectReplies(), INDEX_SETTLE_MS).unref();
     }
@@ -344,12 +336,13 @@ export class VoiceService {
         const candidates = recent
             ? [recent.event.ompSessionId, this.lastTarget?.ompSessionId]
             : [chats.find((item) => item.lastReply)?.ompSessionId];
-        const replies = await Promise.all(candidates.map(async (ompSessionId) => {
-            const chat = ompSessionId ? happyByOmpId.get(ompSessionId) : undefined;
-            const reply = chat && index?.lastReply(chat.ompSessionId, await this.finishedBy(chat, index));
-            return chat && reply ? { ompSessionId: chat.ompSessionId, happySessionId: chat.happySessionId, ...reply } : null;
+        const answers = await Promise.all(candidates.map(async (ompSessionId) => {
+            const happySessionId = ompSessionId && happyByOmpId.get(ompSessionId)?.happySessionId;
+            const file = ompSessionId && index?.sessionFile(ompSessionId);
+            const answer = file ? await lastAnswer(file).catch(() => null) : null;
+            return happySessionId && answer ? { ompSessionId, happySessionId, ...answer } : null;
         }));
-        const [newest] = replies.filter((reply) => reply !== null).sort((a, b) => b.endedAt - a.endedAt);
+        const [newest] = answers.filter((answer) => answer !== null).sort((a, b) => b.endedAt - a.endedAt);
         if (recent && (!newest || newest.endedAt <= recent.endedAt)) return this.play(recent.event, transcript, recent.endedAt);
         if (!newest) return { transcript, say: 'There are no replies yet.', next: 'done' };
         const { ompSessionId, happySessionId, text, endedAt } = newest;
@@ -424,7 +417,8 @@ export class VoiceService {
         const [event] = waiting;
         if (event) return this.play(event, transcript);
         if (!target) return await this.replayLast(transcript);
-        const last = index?.chatsById([target.chatId], this.now())[0]?.lastReply;
+        const file = index?.sessionFile(target.chatId);
+        const last = file ? (await lastAnswer(file).catch(() => null))?.text : null;
         return done(last ? `${target.spokenName}: ${await this.toSpeech(last)}` : `${target.spokenName} has no reply yet.`, target);
     }
 
@@ -455,13 +449,14 @@ export class VoiceService {
             }
             case 'answer': {
                 const chat = find(decision.target);
+                const from = await this.sessionFileSize(chat);
                 await this.deps.answerQuestion(chat, decision.questionId, decision.answers);
                 this.answered.add(decision.questionId);
                 this.unheard.delete(chat.happySessionId);
                 const awaited = this.awaited.filter((wait) => wait.happySessionId === chat.happySessionId).at(-1);
                 if (awaited) awaited.questionId = decision.questionId;
                 // The question can come from work that was typed. Its result is announced all the same.
-                else this.expectReply(chat, decision.target.spokenName, '', this.now(), decision.questionId);
+                else this.expectReply({ chat, name: decision.target.spokenName, message: '', sentAt: this.now(), from, questionId: decision.questionId });
                 this.lastTarget = { ompSessionId: chat.ompSessionId, at: this.now() };
                 return chat.happySessionId;
             }
@@ -518,9 +513,10 @@ export class VoiceService {
 
     private async deliver(chat: HappyChat, name: string, message: string, meta: MessageMeta): Promise<void> {
         if (!message) return;
+        const from = await this.sessionFileSize(chat);
         const sentAt = this.now();
         await this.deps.send(chat, message, { ...meta, sentAt });
-        this.expectReply(chat, name, message, sentAt);
+        this.expectReply({ chat, name, message, sentAt, from, questionId: null });
     }
 
     private async openQuestion(chat: HappyChat): Promise<PendingQuestion | null> {
@@ -528,9 +524,14 @@ export class VoiceService {
         return question && !this.answered.has(question.id) ? question : null;
     }
 
-    private expectReply(chat: HappyChat, name: string, message: string, sentAt: number, questionId: string | null = null): void {
-        const { happySessionId, ompSessionId } = chat;
-        this.awaited.push({ happySessionId, ompSessionId, name, message, sentAt, questionId });
+    /** Zero for a new chat, which gets its file with the first message. */
+    private async sessionFileSize({ ompSessionId }: HappyChat): Promise<number> {
+        const file = (await this.deps.index())?.sessionFile(ompSessionId);
+        return file ? await stat(file).then((info) => info.size, () => 0) : 0;
+    }
+
+    private expectReply({ chat, ...wait }: Omit<AwaitedReply, 'happySessionId' | 'ompSessionId'> & { chat: HappyChat }): void {
+        this.awaited.push({ happySessionId: chat.happySessionId, ompSessionId: chat.ompSessionId, ...wait });
         this.save();
         this.startPolling();
     }
@@ -543,26 +544,8 @@ export class VoiceService {
         return this.awaited.some((wait) => wait.happySessionId === happySessionId);
     }
 
-    /** Turns that ended by this time are complete. A working chat's newer ones are still being written. */
-    private async finishedBy({ happySessionId, ompSessionId }: HappyChat, index: ChatIndex | null): Promise<number> {
-        let working = this.deps.isBusy(happySessionId);
-        const file = working || this.tracked.has(happySessionId) ? null : index?.sessionFile(ompSessionId);
-        if (file) working = await this.isUnfinished(file);
-        return working ? this.finishedAt.get(happySessionId) ?? 0 : Number.MAX_SAFE_INTEGER;
-    }
-
-    private async isUnfinished(file: string): Promise<boolean> {
-        try {
-            const { mtimeMs } = await stat(file);
-            return this.now() - mtimeMs < STALLED_AFTER_MS && (await readActivity(file)).unfinished;
-        } catch {
-            return false;
-        }
-    }
-
     private save(): void {
-        const finishedAt = Object.fromEntries([...this.finishedAt].filter(([, at]) => this.now() - at < REPLY_GIVE_UP_MS));
-        this.deps.saveReplies?.({ awaited: this.awaited, unheard: this.events(), latest: this.latest, finishedAt });
+        this.deps.saveReplies?.({ awaited: this.awaited, unheard: this.events(), latest: this.latest });
     }
 
     /** Looks for finished replies and blocking questions in the chats that owe one. */
@@ -579,7 +562,6 @@ export class VoiceService {
                     continue;
                 }
                 const question = await this.openQuestion(chat);
-                const finishedBy = await this.finishedBy(chat, index);
                 if (question) this.questions.set(happySessionId, describeQuestion(question));
                 else this.questions.delete(happySessionId);
                 const waits = this.awaited.filter((wait) => wait.happySessionId === happySessionId).reverse();
@@ -588,12 +570,16 @@ export class VoiceService {
                     newest.questionId = question.id;
                     this.publish(newest, 'question', `${newest.name}${question.isPassword ? '' : ' asks'}: ${describeQuestion(question)}`);
                 }
+                const file = index?.sessionFile(chat.ompSessionId);
+                if (!file) continue;
                 for (const wait of waits) {
-                    const reply = index?.replyTo(chat.ompSessionId, wait.message, wait.sentAt, finishedBy);
-                    if (!reply) continue;
-                    // Older messages were answered in the same run or stopped before they got an answer.
+                    const answer = await findAnswer(file, wait.message, wait.from);
+                    if (!answer) continue;
+                    // A check that ran at the same time may have announced it.
+                    if (!this.awaited.includes(wait)) break;
+                    // Older messages were answered together with this one or stopped before they got an answer.
                     this.dropAwaited(happySessionId, (item) => item.sentAt <= wait.sentAt);
-                    this.publish(wait, 'reply', `${wait.name}: ${await this.toSpeech(reply.text)}`, reply.endedAt);
+                    this.publish(wait, 'reply', `${wait.name}: ${await this.toSpeech(answer.text)}`, answer.endedAt);
                     break;
                 }
             }
