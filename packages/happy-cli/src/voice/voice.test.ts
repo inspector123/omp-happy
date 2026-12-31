@@ -14,6 +14,7 @@ import type { HappyChat } from './happyChats';
 import { removeRoutingWords, routeTranscript, speakableTitle, type RouterChat } from './router';
 import { speakLive } from './liveSpeech';
 import { Speaker, type Synthesize } from './speech';
+import { findPendingQuestion, type PendingQuestion } from './questions';
 import { resolveSpokenModel } from './spokenModel';
 import { open, ReplayGuard, seal } from './voiceChannel';
 import { VoiceService, type VoiceServiceDeps } from './voiceService';
@@ -209,7 +210,7 @@ describe('voice service', () => {
     let now: number;
 
     const happyChat = (id: string, active = true): HappyChat => ({
-        happySessionId: `happy-${id}`, ompSessionId: id, active, waitingFor: null,
+        happySessionId: `happy-${id}`, ompSessionId: id, active,
         metadata: { path: '/work', ompSessionId: id, currentModelCode: 'anthropic/claude-opus-4-8' } as unknown as Metadata,
         key: { encryptionKey: new Uint8Array(32), encryptionVariant: 'dataKey' },
     });
@@ -253,6 +254,8 @@ describe('voice service', () => {
             resume: vi.fn(async () => ({ type: 'success' as const, sessionId: 'happy-a' })),
             send: vi.fn(async () => {}),
             setModel: vi.fn(async () => {}),
+            pendingQuestion: async () => null,
+            answerQuestion: vi.fn(async () => {}),
             isBusy: () => false,
             now: () => now,
         };
@@ -401,6 +404,80 @@ describe('voice service', () => {
         const [{ user }] = runToolCall.mock.calls[0] as unknown as [{ user: string }];
         expect(user).toBe('# Metronome\nState: working now\nUser: make it louder\nChat said: The volume is set in two places.\nStep: Running the tests');
         service.close();
+    });
+
+    describe('when a chat asks a question', () => {
+        const COLOR: PendingQuestion = {
+            id: 'ask-1', isPassword: false, questions: [{ id: 'color', question: 'Which color?', options: ['Red', 'Green'], multi: false }],
+        };
+        /** Answers the router's call and the call that reads the answer. */
+        const respond = (interpretation: unknown) => vi.fn(async ({ toolName }: { toolName: string }) => (
+            toolName === 'record_answer' ? interpretation : raw({ follows_current: 'yes' })
+        ));
+
+        it('reads it out once, and answers it instead of queueing a message behind it', async () => {
+            const service = new VoiceService(deps);
+            await service.commit((await service.handleTranscript('make it louder')).dialogId!);
+            deps.pendingQuestion = async () => COLOR;
+            await service.collectReplies();
+            await service.collectReplies();
+            expect(service.events()).toMatchObject([{ kind: 'question', say: 'Metronome asks: Which color? Red, or Green.' }]);
+            service.markHeard(service.events()[0].id);
+            deps.runToolCall = respond({ is_answer: true, answers: [{ id: 'color', values: ['Green'] }] });
+            const turn = await service.handleTranscript('the second one');
+            expect(turn).toMatchObject({ say: 'Metronome, answering Green.', next: 'confirm' });
+            expect(await service.commit(turn.dialogId!)).toMatchObject({ error: null });
+            expect(deps.answerQuestion).toHaveBeenCalledWith(expect.objectContaining({ ompSessionId: 'a' }), 'ask-1', { color: 'Green' });
+            expect(deps.send).toHaveBeenCalledTimes(1);
+            service.close();
+        });
+
+        it('announces the result after answering a chat that was not used by voice', async () => {
+            deps.pendingQuestion = async () => COLOR;
+            deps.runToolCall = respond({ is_answer: true, answers: [{ id: 'color', values: ['Red'] }] });
+            const service = new VoiceService(deps);
+            await service.commit((await service.handleTranscript('red')).dialogId!);
+            deps.pendingQuestion = async () => null;
+            addTurn(1, 2, NOW + 5000, 'typed work', 'Painted it red.');
+            await service.collectReplies();
+            expect(service.events()).toMatchObject([{ kind: 'reply', say: 'Metronome: Painted it red.' }]);
+            service.close();
+        });
+
+        it('asks for the part that is still missing', async () => {
+            const size = { id: 'size', question: 'Which size?', options: ['Small', 'Large'], multi: false };
+            deps.pendingQuestion = async () => ({ ...COLOR, questions: [...COLOR.questions, size] });
+            deps.runToolCall = respond({ is_answer: true, answers: [{ id: 'color', values: ['Red'] }] });
+            const service = new VoiceService(deps);
+            expect(await service.handleTranscript('red')).toMatchObject({ say: 'Also: Which size? Small, or Large.', next: 'listen' });
+            service.close();
+        });
+
+        it('sends other words as a message, and never answers a password prompt', async () => {
+            deps.pendingQuestion = async () => COLOR;
+            deps.runToolCall = respond({ is_answer: false, answers: [] });
+            const service = new VoiceService(deps);
+            expect(await service.handleTranscript('also add a dark mode')).toMatchObject({ say: 'Metronome, sending. It is waiting for an answer, so this comes after that.' });
+            deps.pendingQuestion = async () => ({ ...COLOR, isPassword: true });
+            const turn = await service.handleTranscript('hunter two');
+            expect(turn.say).toBe('Metronome, sending. It is waiting for a password, so this comes after that.');
+            expect(deps.answerQuestion).not.toHaveBeenCalled();
+            service.close();
+        });
+
+        it('knows when a question was settled elsewhere', () => {
+            const agent = (data: Record<string, unknown>): unknown => ({ role: 'agent', content: { type: 'acp', provider: 'omp', data } });
+            const ask = agent({
+                type: 'permission-request', permissionId: 'call-1:cmd:0', toolName: 'AskUserQuestion',
+                options: { questions: [{ id: 'color', question: 'Which color?', options: [{ label: 'Red' }], multiSelect: false }] },
+            });
+            expect(findPendingQuestion([ask, agent({ type: 'tool-result', callId: 'call-0' })])).toMatchObject({ id: 'call-1:cmd:0' });
+            expect(findPendingQuestion([ask, agent({ type: 'tool-result', callId: 'call-1' })])).toBeNull();
+            expect(findPendingQuestion([ask, agent({ type: 'task_complete' })])).toBeNull();
+            const moved = agent({ type: 'tool-result', callId: 'call-1', output: { content: [], details: { async: { state: 'running', jobId: 'happy-ask' } } } });
+            expect(findPendingQuestion([ask, moved])).toMatchObject({ id: 'call-1:cmd:0' });
+            expect(findPendingQuestion([ask, moved, agent({ type: 'omp-jobs', jobs: [{ jobId: 'happy-ask' }] })])).toBeNull();
+        });
     });
 
     it('says so when nothing is running', async () => {

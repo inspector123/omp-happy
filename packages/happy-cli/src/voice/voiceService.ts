@@ -10,6 +10,7 @@ import { readActivity } from './activity';
 import type { ChatIndex } from './chatIndex';
 import type { HappyChat } from './happyChats';
 import type { RunToolCall } from './ompGateway';
+import { describeQuestion, interpretAnswer, type Answers, type PendingQuestion } from './questions';
 import {
     CANDIDATE_LIMIT, resolveAnswer, routeTranscript, speakableTitle,
     type RouterChat, type RouterDecision, type Target,
@@ -31,8 +32,10 @@ const STALLED_AFTER_MS = 15 * 60_000;
 const SPOKEN_REPLY_MODEL = 'anthropic/claude-haiku-5-5';
 const SHORT_REPLY_CHARS = 220;
 
+type RoutedAction = Extract<RouterDecision, { action: 'send' | 'new_chat' | 'fork' | 'switch_model' }>;
+
 /** A decision that is carried out once the user has heard it and not objected. */
-type Executable = Extract<RouterDecision, { action: 'send' | 'new_chat' | 'fork' | 'switch_model' }>;
+type Executable = RoutedAction | { action: 'answer'; target: Target; questionId: string; answers: Answers };
 
 interface Dialog {
     id: string;
@@ -45,14 +48,17 @@ interface Dialog {
 
 interface AwaitedReply {
     happySessionId: string;
+    ompSessionId: string;
     name: string;
     message: string;
     sentAt: number;
-    questionAnnounced: string | null;
+    /** Id of the last question that was announced or answered. */
+    questionId: string | null;
 }
 
 export interface VoiceEvent {
     id: string;
+    ompSessionId: string;
     kind: 'reply' | 'question' | 'failed';
     happySessionId: string;
     name: string;
@@ -84,6 +90,8 @@ export interface VoiceServiceDeps {
     resume: (happySessionId: string) => Promise<SpawnSessionResult>;
     send: (chat: Pick<HappyChat, 'happySessionId' | 'key'>, text: string, meta: MessageMeta) => Promise<void>;
     setModel: (chat: HappyChat, model: string, makeDefault: boolean) => Promise<void>;
+    pendingQuestion: (chat: HappyChat) => Promise<PendingQuestion | null>;
+    answerQuestion: (chat: HappyChat, questionId: string, answers: Answers) => Promise<void>;
     isBusy: (happySessionId: string) => boolean;
     now?: () => number;
 }
@@ -97,6 +105,10 @@ export class VoiceService {
     private lastTarget: { ompSessionId: string; at: number } | null = null;
     private readonly awaited = new Map<string, AwaitedReply>();
     private readonly unheard = new Map<string, VoiceEvent>();
+    /** What chats are waiting to hear, by Happy session id. */
+    private readonly questions = new Map<string, string>();
+    /** Ids of questions that were answered by voice. Their chat may not show that until its run ends. */
+    private readonly answered = new Set<string>();
     /** Kept after it was heard, for "play last message". */
     private latest: { event: VoiceEvent; at: number } | null = null;
     private readonly listeners = new Set<() => void>();
@@ -200,7 +212,10 @@ export class VoiceService {
 
     markHeard(eventId: string): void {
         for (const [happySessionId, event] of this.unheard) {
-            if (event.id === eventId) this.unheard.delete(happySessionId);
+            if (event.id !== eventId) continue;
+            this.unheard.delete(happySessionId);
+            // What the user says next is most likely about what they just heard.
+            this.lastTarget = { ompSessionId: event.ompSessionId, at: this.now() };
         }
     }
 
@@ -250,34 +265,47 @@ export class VoiceService {
                 return await this.overview(transcript, decision.target);
         }
 
+        const confirm = (said: string, executable: Executable, happySessionId?: string): TurnResult => {
+            this.dialog = { id: randomUUID(), transcript: original, said, decision: executable, at: this.now() };
+            return { transcript, say: said, next: 'confirm', dialogId: this.dialog.id, happySessionId };
+        };
+        const chat = 'target' in decision ? happyByOmpId.get(decision.target.chatId) : undefined;
+        const pending = decision.action === 'send' && chat ? await this.openQuestion(chat) : null;
+        if (decision.action === 'send' && pending && !pending.isPassword) {
+            const { target } = decision;
+            const answers = await interpretAnswer(pending.questions, decision.message, this.deps.runToolCall);
+            const missing = pending.questions.filter(({ id }) => answers && !(id in answers));
+            // The next words are added to these, so together they answer everything.
+            if (missing.length > 0) return listen(`Also: ${describeQuestion({ ...pending, questions: missing })}`);
+            if (answers) {
+                const said = `${target.spokenName}, answering ${Object.values(answers).flat().join(', ')}.`;
+                return confirm(said, { action: 'answer', target, questionId: pending.id, answers }, chat?.happySessionId);
+            }
+        }
         let model: OmpModelOption | null = null;
         if (decision.model) {
             model = resolveSpokenModel(decision.model, await this.deps.listModels());
             if (!model) return listen(`I can't find a model called ${decision.model}. Which model?`);
         }
-        const chat = 'target' in decision ? happyByOmpId.get(decision.target.chatId) : undefined;
         const busy = chat !== undefined && this.deps.isBusy(chat.happySessionId);
-        const said = describe(decision, model, busy);
-        this.dialog = {
-            id: randomUUID(),
-            transcript: original,
-            said,
-            decision: { ...decision, model: model?.key ?? null } as Executable,
-            at: this.now(),
-        };
-        return { transcript, say: said, next: 'confirm', dialogId: this.dialog.id, happySessionId: chat?.happySessionId };
+        const note = pending ? ` It is waiting for ${pending.isPassword ? 'a password' : 'an answer'}, so this comes after that.` : '';
+        return confirm(
+            describe(decision, model, busy && !pending) + note,
+            { ...decision, model: model?.key ?? null } as RoutedAction,
+            chat?.happySessionId,
+        );
     }
 
     /** The last reply that was announced, or the newest one in any chat when that was a while ago. */
     async replayLast(transcript = ''): Promise<TurnResult> {
         const { chats, happyByOmpId } = await this.loadChats();
-        if (this.latest && this.now() - this.latest.at < REPLAY_WINDOW_MS) return this.play(this.latest.event, transcript, happyByOmpId);
+        if (this.latest && this.now() - this.latest.at < REPLAY_WINDOW_MS) return this.play(this.latest.event, transcript);
         const chat = chats.find((item) => item.lastReply);
         const happySessionId = chat && happyByOmpId.get(chat.ompSessionId)?.happySessionId;
         if (!chat || !happySessionId) return { transcript, say: 'There are no replies yet.', next: 'done' };
         const name = speakableTitle(chat.title);
         const say = `${name}: ${await this.toSpeech(chat.lastReply)}`;
-        return this.play({ id: randomUUID(), kind: 'reply', happySessionId, name, say }, transcript, happyByOmpId);
+        return this.play({ id: randomUUID(), ompSessionId: chat.ompSessionId, kind: 'reply', happySessionId, name, say }, transcript);
     }
 
     /** Says what the working chats are doing and what just finished, or how one chat is getting on. */
@@ -300,9 +328,10 @@ export class VoiceService {
         const reports = await Promise.all(relevant.map(async ({ chat, file, changedAt }) => {
             const activity = file ? await readActivity(file).catch(() => null) : null;
             const quietMs = this.now() - changedAt;
-            const waitingFor = happyByOmpId.get(chat.ompSessionId)?.waitingFor;
+            const happyChat = happyByOmpId.get(chat.ompSessionId);
+            const question = happyChat ? await this.openQuestion(happyChat) : null;
             const working = chat.busy || (activity?.unfinished === true && quietMs < STALLED_AFTER_MS);
-            const state = waitingFor ? `waiting for the user to answer: ${waitingFor}`
+            const state = question ? `waiting for the user: ${describeQuestion(question)}`
                 : working ? 'working now'
                     : `done, last active ${Math.max(Math.round(quietMs / 60_000), 0)} minutes ago`;
             return { name: speakableTitle(chat.title), state, steps: activity?.steps ?? chat.recentPrompts.map((prompt) => `User: ${prompt}`) };
@@ -317,12 +346,10 @@ export class VoiceService {
         return { transcript, say: spoken ?? reports.map(({ name, state }) => `${name}: ${state}.`).join(' '), next: 'done' };
     }
 
-    private play(event: VoiceEvent, transcript: string, happyByOmpId: Map<string, HappyChat>): TurnResult {
+    private play(event: VoiceEvent, transcript: string): TurnResult {
         this.markHeard(event.id);
         this.latest = { event, at: this.now() };
-        // An answer to what was played goes to the same chat.
-        const chat = [...happyByOmpId.values()].find((item) => item.happySessionId === event.happySessionId);
-        if (chat) this.lastTarget = { ompSessionId: chat.ompSessionId, at: this.now() };
+        this.lastTarget = { ompSessionId: event.ompSessionId, at: this.now() };
         return { transcript, say: event.say, next: 'done', happySessionId: event.happySessionId };
     }
 
@@ -342,7 +369,7 @@ export class VoiceService {
             return listen(`${waiting.length} replies: ${waiting.map((event) => event.name).join(', ')}. Which one?`);
         }
         const [event] = waiting;
-        if (event) return this.play(event, transcript, happyByOmpId);
+        if (event) return this.play(event, transcript);
         if (!target) return await this.replayLast(transcript);
         const last = index?.chatsById([target.chatId], this.now())[0]?.lastReply;
         return done(last ? `${target.spokenName}: ${await this.toSpeech(last)}` : `${target.spokenName} has no reply yet.`, target);
@@ -370,6 +397,18 @@ export class VoiceService {
                 const chat = find(decision.target);
                 await this.wake(chat);
                 await this.deps.setModel(chat, decision.model, decision.makeDefault);
+                this.lastTarget = { ompSessionId: chat.ompSessionId, at: this.now() };
+                return chat.happySessionId;
+            }
+            case 'answer': {
+                const chat = find(decision.target);
+                await this.deps.answerQuestion(chat, decision.questionId, decision.answers);
+                this.answered.add(decision.questionId);
+                this.unheard.delete(chat.happySessionId);
+                const awaited = this.awaited.get(chat.happySessionId);
+                if (awaited) awaited.questionId = decision.questionId;
+                // The question can come from work that was typed. Its result is announced all the same.
+                else this.expectReply(chat, decision.target.spokenName, '', this.now(), decision.questionId);
                 this.lastTarget = { ompSessionId: chat.ompSessionId, at: this.now() };
                 return chat.happySessionId;
             }
@@ -430,7 +469,17 @@ export class VoiceService {
         await this.deps.send(chat, message, { ...meta, sentAt });
         // The newer message replaces an unheard reply and an older wait for the same chat.
         this.unheard.delete(chat.happySessionId);
-        this.awaited.set(chat.happySessionId, { happySessionId: chat.happySessionId, name, message, sentAt, questionAnnounced: null });
+        this.expectReply(chat, name, message, sentAt);
+    }
+
+    private async openQuestion(chat: HappyChat): Promise<PendingQuestion | null> {
+        const question = await this.deps.pendingQuestion(chat);
+        return question && !this.answered.has(question.id) ? question : null;
+    }
+
+    private expectReply(chat: HappyChat, name: string, message: string, sentAt: number, questionId: string | null = null): void {
+        const { happySessionId, ompSessionId } = chat;
+        this.awaited.set(happySessionId, { happySessionId, ompSessionId, name, message, sentAt, questionId });
         this.pollTimer ??= setInterval(() => void this.collectReplies(), REPLY_POLL_MS).unref();
     }
 
@@ -443,11 +492,15 @@ export class VoiceService {
                 const chat = chats.find((item) => item.happySessionId === wait.happySessionId);
                 if (!chat || this.now() - wait.sentAt > REPLY_GIVE_UP_MS) {
                     this.awaited.delete(wait.happySessionId);
+                    this.questions.delete(wait.happySessionId);
                     continue;
                 }
-                if (chat.waitingFor && chat.waitingFor !== wait.questionAnnounced) {
-                    wait.questionAnnounced = chat.waitingFor;
-                    this.publish(wait, 'question', `${wait.name} needs an answer: ${chat.waitingFor}`);
+                const question = await this.openQuestion(chat);
+                if (question) this.questions.set(chat.happySessionId, describeQuestion(question));
+                else this.questions.delete(chat.happySessionId);
+                if (question && question.id !== wait.questionId) {
+                    wait.questionId = question.id;
+                    this.publish(wait, 'question', `${wait.name}${question.isPassword ? '' : ' asks'}: ${describeQuestion(question)}`);
                 }
                 const reply = this.deps.isBusy(chat.happySessionId)
                     ? null
@@ -464,7 +517,8 @@ export class VoiceService {
     }
 
     private publish(wait: AwaitedReply, kind: VoiceEvent['kind'], say: string): void {
-        const event: VoiceEvent = { id: randomUUID(), kind, happySessionId: wait.happySessionId, name: wait.name, say };
+        const { happySessionId, ompSessionId, name } = wait;
+        const event: VoiceEvent = { id: randomUUID(), ompSessionId, kind, happySessionId, name, say };
         this.unheard.set(wait.happySessionId, event);
         this.latest = { event, at: this.now() };
         for (const listener of this.listeners) listener();
@@ -533,6 +587,7 @@ export class VoiceService {
                     ...summary,
                     busy: chat !== undefined && this.deps.isBusy(chat.happySessionId),
                     replyWaiting: chat !== undefined && this.unheard.has(chat.happySessionId),
+                    question: chat && this.questions.get(chat.happySessionId),
                     forkedFromId: chat?.metadata.parentSessionId ? ompIdByHappyId.get(chat.metadata.parentSessionId) : undefined,
                 };
             });
@@ -540,7 +595,7 @@ export class VoiceService {
     }
 }
 
-function describe(decision: Executable, model: OmpModelOption | null, busy: boolean): string {
+function describe(decision: RoutedAction, model: OmpModelOption | null, busy: boolean): string {
     const withModel = model ? ` with ${modelDisplayName(model)}` : '';
     switch (decision.action) {
         case 'send': {
@@ -556,9 +611,9 @@ function describe(decision: Executable, model: OmpModelOption | null, busy: bool
     }
 }
 
-function retarget(dialog: Dialog, target: Target): Executable {
+function retarget(dialog: Dialog, target: Target): RoutedAction {
     const { decision } = dialog;
-    if (decision && 'target' in decision) return { ...decision, target };
+    if (decision && decision.action !== 'answer' && 'target' in decision) return { ...decision, target };
     return { action: 'send', target, message: messageOf(dialog), urgent: false, model: modelOf(dialog) };
 }
 
@@ -567,5 +622,5 @@ function messageOf(dialog: Dialog): string {
 }
 
 function modelOf(dialog: Dialog): string | null {
-    return dialog.decision?.model ?? null;
+    return dialog.decision && 'model' in dialog.decision ? dialog.decision.model : null;
 }

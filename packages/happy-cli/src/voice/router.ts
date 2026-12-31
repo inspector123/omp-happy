@@ -24,6 +24,8 @@ export interface RouterChat extends ChatSummary {
     busy?: boolean;
     /** A finished reply to a voice message has not been heard yet. */
     replyWaiting?: boolean;
+    /** What the chat has asked the user and is waiting to hear. */
+    question?: string;
     /** OMP session id of the chat this one was forked from. */
     forkedFromId?: string;
 }
@@ -65,9 +67,9 @@ const SYSTEM_PROMPT = `A developer wearing headphones spoke one message to a set
 
 Fill in the fields in order:
 - subject: what the message is about, in a few words. Null when it has no subject of its own ("hello", "try again", "yes do it", "did that work?", "nice job").
-- follows_current: "yes" when the message continues the CURRENT chat: an answer or reaction to its last reply, a follow-up, a correction, a complaint about its work, the next step of its task, or another question on the same subject. "maybe" when it could be the next thing said in that chat but could also stand alone. "no" when it clearly starts a different subject, or there is no CURRENT chat.
+- follows_current: "yes" when the message continues the CURRENT chat: an answer to the question it "asks the user", an answer or reaction to its last reply, a follow-up, a correction, a complaint about its work, the next step of its task, or another question on the same subject. "maybe" when it could be the next thing said in that chat but could also stand alone. "no" when it clearly starts a different subject, or there is no CURRENT chat.
 - stands_alone: true when someone who has seen none of these chats could start on the message as it is, because it describes a whole task or question by itself ("make an app that...", "what is using the most disk space"). False when it leans on something said earlier ("it", "the button", "that doesn't work", a detail or answer without its context).
-- fits: labels of the chats this message could continue, best first. A chat fits when the message is about the same specific subject: the same feature, bug, product, question or health issue. A new task that only shares the project, app, tools or computer with a chat does not fit it. Empty when none do.
+- fits: labels of the chats this message could continue, best first. A chat fits when the message is about the same specific subject: the same feature, bug, product, question or health issue. A chat that is waiting for an answer also fits when the message could answer its question. A new task that only shares the project, app, tools or computer with a chat does not fit it. Empty when none do.
 - tie: true only when the first two chats in fits match equally well and nothing in the message separates them.
 - question: when tie is true, one short spoken question that tells those chats apart by what is different about them. Never use the labels. Otherwise null.
 - action:
@@ -182,6 +184,7 @@ export function buildPrompt(input: RouterInput, chats: RouterChat[]): string {
             isCurrent ? 'CURRENT' : null,
             chat.busy ? 'working now' : null,
             chat.replyWaiting ? 'unheard reply' : null,
+            chat.question ? 'waiting for an answer' : null,
             forkedFrom >= 0 ? `forked from ${labelFor(forkedFrom)}` : null,
         ].filter((flag) => flag !== null);
         return [
@@ -190,6 +193,7 @@ export function buildPrompt(input: RouterInput, chats: RouterChat[]): string {
             `last active: ${formatAge(input.now - chat.lastActiveAt)} ago`,
             ...chat.recentPrompts.map((prompt) => `user: ${prompt.slice(0, promptChars)}`),
             ...(reply ? [`last reply: ${reply}`] : []),
+            ...(chat.question ? [`asks the user: ${chat.question}`] : []),
         ].join('\n');
     });
     return [

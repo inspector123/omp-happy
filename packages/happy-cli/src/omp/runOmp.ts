@@ -2353,6 +2353,11 @@ export async function runOmp(opts: RunOmpOptions): Promise<void> {
       id: response.id,
       answers: response.approved ? (response.updatedInput?.answers ?? {}) : {},
     });
+    // An ask that runs inside a shell command gets no result of its own, so its card would keep waiting.
+    if (response.id.includes(':cmd:')) {
+      const answers = response.approved ? Object.values(response.updatedInput?.answers ?? {}).flat() : [];
+      resolvePermissionCard(response.id, answers.join(', ') || 'No answer.');
+    }
   });
 
   registerKillSessionHandler(session.rpcHandlerManager, async () => {

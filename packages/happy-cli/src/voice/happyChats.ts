@@ -5,8 +5,12 @@ import { decodeBase64, decrypt, encodeBase64, encrypt } from '@/api/encryption';
 import type { MessageMeta, Metadata } from '@/api/types';
 import { configuration } from '@/configuration';
 import { logger } from '@/ui/logger';
+import { findPendingQuestion, type PendingQuestion } from './questions';
 
 const REQUEST_TIMEOUT_MS = 10_000;
+const NEWEST_SEQ = 2_147_483_647;
+/** A question blocks its chat, so few messages can follow it. */
+const QUESTION_SEARCH_MESSAGES = 60;
 
 export interface SessionKey {
     encryptionKey: Uint8Array;
@@ -19,8 +23,6 @@ export interface HappyChat {
     ompSessionId: string;
     active: boolean;
     metadata: Metadata;
-    /** Text of a question or permission request that blocks the chat, if any. */
-    waitingFor: string | null;
     key: SessionKey;
 }
 
@@ -29,16 +31,11 @@ const sessionListSchema = z.object({
         id: z.string(),
         active: z.boolean(),
         metadata: z.string(),
-        agentState: z.string().nullable(),
     })),
 });
 
-const requestsSchema = z.object({
-    requests: z.record(z.string(), z.object({ tool: z.string().optional(), arguments: z.unknown().optional() })).nullish(),
-});
-
-const questionArgumentsSchema = z.object({
-    questions: z.array(z.object({ question: z.string() })).min(1),
+const messagesSchema = z.object({
+    messages: z.array(z.object({ seq: z.number(), content: z.object({ c: z.string() }) })),
 });
 
 export class HappyChats {
@@ -62,7 +59,6 @@ export class HappyChats {
                 ompSessionId: metadata.ompSessionId,
                 active: session.active,
                 metadata,
-                waitingFor: session.agentState ? describeRequest(this.decryptValue(key, session.agentState)) : null,
                 key,
             }];
         });
@@ -79,6 +75,18 @@ export class HappyChats {
         );
     }
 
+    /** The question or password prompt that blocks the chat right now, if any. OMP questions exist only as chat messages. */
+    async pendingQuestion(chat: Pick<HappyChat, 'happySessionId' | 'key' | 'active'>): Promise<PendingQuestion | null> {
+        if (!chat.active) return null;
+        const response = await axios.get(`${configuration.serverUrl}/v3/sessions/${encodeURIComponent(chat.happySessionId)}/messages`, {
+            params: { before_seq: NEWEST_SEQ, limit: QUESTION_SEARCH_MESSAGES },
+            headers: { Authorization: `Bearer ${this.token}` },
+            timeout: REQUEST_TIMEOUT_MS,
+        });
+        const messages = messagesSchema.parse(response.data).messages.sort((a, b) => a.seq - b.seq);
+        return findPendingQuestion(messages.map(({ content }) => this.decryptValue(chat.key, content.c)));
+    }
+
     private decryptValue(key: SessionKey, value: string): unknown {
         try {
             return decrypt(key.encryptionKey, key.encryptionVariant, decodeBase64(value));
@@ -87,12 +95,4 @@ export class HappyChats {
             return null;
         }
     }
-}
-
-function describeRequest(agentState: unknown): string | null {
-    const parsed = requestsSchema.safeParse(agentState);
-    const request = parsed.success ? Object.values(parsed.data.requests ?? {})[0] : undefined;
-    if (!request) return null;
-    const question = questionArgumentsSchema.safeParse(request.arguments);
-    return question.success ? question.data.questions[0].question : `Permission to use ${request.tool ?? 'a tool'}`;
 }

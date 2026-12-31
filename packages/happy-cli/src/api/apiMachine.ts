@@ -417,7 +417,13 @@ export class ApiMachineClient {
         if (!answer.ok) {
             throw new Error(answer.error ?? `${method} failed`);
         }
-        return decrypt(key.encryptionKey, key.encryptionVariant, decodeBase64(answer.result));
+        try {
+            return decrypt(key.encryptionKey, key.encryptionVariant, decodeBase64(answer.result));
+        } catch (error) {
+            // A handler without a result, such as `permission`, sends an empty text instead of JSON.
+            if (error instanceof SyntaxError) return undefined;
+            throw error;
+        }
     }
 
     /**

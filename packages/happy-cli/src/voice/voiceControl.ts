@@ -50,6 +50,10 @@ export class VoiceControl {
             setModel: async (chat, model, makeDefault) => {
                 await deps.callSessionRpc(chat.happySessionId, chat.key, 'set-model', { model, makeDefault });
             },
+            pendingQuestion: (chat) => chats.pendingQuestion(chat),
+            answerQuestion: async (chat, id, answers) => {
+                await deps.callSessionRpc(chat.happySessionId, chat.key, 'permission', { id, approved: true, decision: 'approved', updatedInput: { answers } });
+            },
             isBusy: (happySessionId) => this.busy.has(happySessionId),
         });
     }

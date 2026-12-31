@@ -127,6 +127,7 @@ Voices made from a description in the OpenAI account (`POST /v1/audio/voices` wi
 | "Read it", "What did the brakes chat say?" | Reads a reply |
 | "Play last message", "Say that again" | Plays the last response again. Also: hold, then squeeze the AirPods stem once, or hold twice without speaking |
 | "What are you working on?", "How far is the brakes chat?" | Says what the chats are doing now and what they just finished, also while they work. Also: hold, then squeeze twice |
+| An answer to a question a chat asked | Chooses that option, or passes on your own words. The question and its options are read aloud. OMP waits about 5 minutes for an answer. Password prompts still have to be typed |
 | "What's open?" | Lists the latest chats |
 
 Each choice is spoken before it is sent. Say "no" or name another chat within the next 2.5 seconds to change it. A chat that is working gets the message when its run ends, unless you ask to interrupt it. Replies to voice messages are read aloud when nothing is playing; otherwise a chime plays and "read it" fetches them. The voice notification has buttons for the last response and the overview, for headsets that only report a hold.
