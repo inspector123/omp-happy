@@ -6,7 +6,7 @@ import type { MessageMeta } from '@/api/types';
 import type { SpawnSessionOptions, SpawnSessionResult } from '@/modules/common/registerCommonHandlers';
 import type { OmpModelOption } from '@/omp/ompModels';
 import { logger } from '@/ui/logger';
-import { findAnswer, lastAnswer, readActivity } from './activity';
+import { findAnswer, lastAnswer, readActivity, type Answer } from './activity';
 import type { ChatIndex } from './chatIndex';
 import type { HappyChat } from './happyChats';
 import type { RunToolCall } from './ompGateway';
@@ -345,9 +345,9 @@ export class VoiceService {
         const [newest] = answers.filter((answer) => answer !== null).sort((a, b) => b.endedAt - a.endedAt);
         if (recent && (!newest || newest.endedAt <= recent.endedAt)) return this.play(recent.event, transcript, recent.endedAt);
         if (!newest) return { transcript, say: 'There are no replies yet.', next: 'done' };
-        const { ompSessionId, happySessionId, text, endedAt } = newest;
+        const { ompSessionId, happySessionId, endedAt } = newest;
         const name = speakableTitle(chats.find((item) => item.ompSessionId === ompSessionId)?.title ?? '');
-        const say = `${name}: ${await this.toSpeech(text)}`;
+        const say = `${name}: ${await this.toSpeech(newest)}`;
         return this.play({ id: randomUUID(), ompSessionId, kind: 'reply', happySessionId, name, say }, transcript, endedAt);
     }
 
@@ -418,7 +418,7 @@ export class VoiceService {
         if (event) return this.play(event, transcript);
         if (!target) return await this.replayLast(transcript);
         const file = index?.sessionFile(target.chatId);
-        const last = file ? (await lastAnswer(file).catch(() => null))?.text : null;
+        const last = file ? await lastAnswer(file).catch(() => null) : null;
         return done(last ? `${target.spokenName}: ${await this.toSpeech(last)}` : `${target.spokenName} has no reply yet.`, target);
     }
 
@@ -579,7 +579,7 @@ export class VoiceService {
                     if (!this.awaited.includes(wait)) break;
                     // Older messages were answered together with this one or stopped before they got an answer.
                     this.dropAwaited(happySessionId, (item) => item.sentAt <= wait.sentAt);
-                    this.publish(wait, 'reply', `${wait.name}: ${await this.toSpeech(answer.text)}`, answer.endedAt);
+                    this.publish(wait, 'reply', `${wait.name}: ${await this.toSpeech(answer)}`, answer.endedAt);
                     break;
                 }
             }
@@ -603,12 +603,15 @@ export class VoiceService {
         for (const listener of this.listeners) listener();
     }
 
-    private async toSpeech(reply: string): Promise<string> {
-        const plain = reply.replace(/```[\s\S]*?```/g, ' ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_`#>|]+/g, '').replace(/\s+/g, ' ').trim();
+    private async toSpeech({ asked, text }: Answer): Promise<string> {
+        const plain = text.replace(/```[\s\S]*?```/g, ' ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_`#>|]+/g, '').replace(/\s+/g, ' ').trim();
         if (plain.length > 0 && plain.length <= SHORT_REPLY_CHARS) return plain;
         const spoken = await this.condense(
-            'Shorten an AI coding assistant\'s reply to the one thing a busy listener needs to hear: a single short sentence of at most 14 words. When the listener must decide or do something, say only that. Leave out steps, reasons, tests, side notes and anything that can wait, even when the reply stresses it. Say what the reply says and add nothing. No code, file paths, links or lists.',
-            reply.slice(0, 12_000),
+            'You are the voice of an AI coding assistant. The listener cannot see its reply and may have forgotten what they asked. You get their message and the reply. '
+            + 'Say the answer to their message in one short sentence of at most 16 words that makes sense on its own: name what it is about, and never start with a bare yes or no. '
+            + 'Add one more short sentence only when they must decide or do something. Speak as the assistant and never mention "the reply". Leave out steps, reasons, tests and side notes. '
+            + 'Say what the reply says and add nothing. No code, file paths, links or lists.',
+            `<message>\n${asked.slice(-2_000)}\n</message>\n<reply>\n${text.slice(0, 12_000)}\n</reply>`,
         );
         return spoken ?? `${plain.slice(0, SHORT_REPLY_CHARS)}. The rest is in the chat.`;
     }

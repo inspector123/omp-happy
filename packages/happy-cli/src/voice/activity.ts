@@ -31,6 +31,8 @@ const entrySchema = z.object({
 });
 
 export interface Answer {
+    /** The messages it answers. */
+    asked: string;
     text: string;
     endedAt: number;
 }
@@ -62,25 +64,27 @@ export async function readActivity(file: string): Promise<Activity> {
  */
 export async function findAnswer(file: string, message: string, from: number): Promise<Answer | null> {
     const wanted = message.trim().slice(0, 80);
-    let isAsked = wanted === '';
-    for (const entry of await readEntries(file, from)) {
-        if (entry.message.role === 'user') isAsked ||= textOf(entry).includes(wanted);
-        const answer = isAsked ? answerIn(entry) : null;
-        if (answer) return answer;
-    }
-    return null;
+    return finishedAnswers(await readEntries(file, from)).find(({ asked }) => asked.includes(wanted)) ?? null;
 }
 
 /** The newest finished answer near the end of the file. */
 export async function lastAnswer(file: string): Promise<Answer | null> {
-    return (await readEntries(file)).reduce<Answer | null>((last, entry) => answerIn(entry) ?? last, null);
+    return finishedAnswers(await readEntries(file)).at(-1) ?? null;
 }
 
-function answerIn(entry: Entry): Answer | null {
-    const { role, stopReason } = entry.message;
-    if (role !== 'assistant' || (stopReason !== 'stop' && stopReason !== 'length')) return null;
-    const text = textOf(entry).trim();
-    return text ? { text, endedAt: Date.parse(entry.timestamp ?? '') || 0 } : null;
+function finishedAnswers(entries: Entry[]): Answer[] {
+    const answers: Answer[] = [];
+    let asked: string[] = [];
+    for (const entry of entries) {
+        const { role, stopReason } = entry.message;
+        if (role === 'user') asked.push(textOf(entry).trim());
+        if (role !== 'assistant' || (stopReason !== 'stop' && stopReason !== 'length')) continue;
+        const text = textOf(entry).trim();
+        if (!text) continue;
+        answers.push({ asked: asked.join('\n'), text, endedAt: Date.parse(entry.timestamp ?? '') || 0 });
+        asked = [];
+    }
+    return answers;
 }
 
 function textOf({ message: { content } }: Entry): string {
