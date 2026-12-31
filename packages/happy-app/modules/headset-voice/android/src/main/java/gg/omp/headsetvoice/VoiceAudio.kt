@@ -30,9 +30,12 @@ import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** Everything the headset hears or records. All calls block and run on the session thread. */
+/**
+ * Everything the headset hears or records. All calls block and run on the session thread.
+ * [connectedCar] names the kind of car the phone is connected to, or returns null.
+ */
 @RequiresApi(Build.VERSION_CODES.S)
-internal class VoiceAudio(private val context: Context) {
+internal class VoiceAudio(private val context: Context, private val connectedCar: () -> String?) {
   enum class Tone(val notes: List<Pair<Double, Int>>) {
     READY(listOf(880.0 to 110)),
     SENT(listOf(660.0 to 80, 990.0 to 110)),
@@ -47,6 +50,10 @@ internal class VoiceAudio(private val context: Context) {
   @Volatile private var speaking: CountDownLatch? = null
   @Volatile private var playing: SpeechStream? = null
   @Volatile private var finishRecording = false
+  /** Checked at the start of each conversation or announcement. */
+  @Volatile private var car: String? = null
+  /** Chosen at the start of each conversation. */
+  @Volatile private var phoneMicrophone = false
 
   val isOtherAudioPlaying: Boolean get() = manager.isMusicActive
   val isInCall: Boolean get() = focus == null && manager.mode != AudioManager.MODE_NORMAL
@@ -56,32 +63,47 @@ internal class VoiceAudio(private val context: Context) {
   /** Pauses other audio and, for a conversation, switches the headset to its microphone. */
   fun begin(withMicrophone: Boolean) {
     finishRecording = false
+    car = connectedCar()
+    // In a car, a Bluetooth microphone makes Android report a call to the car.
+    phoneMicrophone = withMicrophone && (car != null || VoiceSettings(context).alwaysPhoneMicrophone)
     if (focus == null) {
       val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
-        .setAudioAttributes(attributes(withMicrophone))
+        .setAudioAttributes(attributes(withMicrophone && !phoneMicrophone))
         .build()
       manager.requestAudioFocus(request)
       focus = request
     }
-    if (!withMicrophone) return
+    if (!withMicrophone) {
+      if (car != null) Log.i(TAG, "In a car ($car), playing as media")
+      return
+    }
+    if (phoneMicrophone) {
+      Log.i(TAG, "Recording with the phone's microphone (${car ?: "setting"})")
+      leaveCommunication()
+      return
+    }
     manager.mode = AudioManager.MODE_IN_COMMUNICATION
     val headset = manager.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it.type == AudioDeviceInfo.TYPE_BLE_HEADSET }
     if (headset == null || !manager.setCommunicationDevice(headset)) {
       Log.w(TAG, "No headset microphone; using the phone's")
       return
     }
+    Log.i(TAG, "Recording with the headset microphone")
     val deadline = SystemClock.elapsedRealtime() + MIC_SWITCH_TIMEOUT_MS
     while (manager.communicationDevice?.id != headset.id && SystemClock.elapsedRealtime() < deadline) Thread.sleep(20)
   }
 
   /** Gives audio back, so whatever was playing resumes. */
   fun end() {
-    if (manager.mode == AudioManager.MODE_IN_COMMUNICATION) {
-      manager.clearCommunicationDevice()
-      manager.mode = AudioManager.MODE_NORMAL
-    }
+    leaveCommunication()
     focus?.let(manager::abandonAudioFocusRequest)
     focus = null
+  }
+
+  private fun leaveCommunication() {
+    if (manager.mode != AudioManager.MODE_IN_COMMUNICATION) return
+    manager.clearCommunicationDevice()
+    manager.mode = AudioManager.MODE_NORMAL
   }
 
   /** Ends the current recording as if the user had stopped talking. */
@@ -102,6 +124,9 @@ internal class VoiceAudio(private val context: Context) {
       .setAudioFormat(AudioFormat.Builder().setSampleRate(SAMPLE_RATE).setChannelMask(AudioFormat.CHANNEL_IN_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
       .setBufferSizeInBytes(max(minimum, SAMPLE_RATE))
       .build()
+    if (phoneMicrophone) {
+      manager.getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }?.let(recorder::setPreferredDevice)
+    }
     try {
       recorder.startRecording()
       val frame = ShortArray(FRAME_SAMPLES)
@@ -180,6 +205,8 @@ internal class VoiceAudio(private val context: Context) {
   }
 
   fun play(tone: Tone) {
+    // A chime for a reply while other audio plays comes without [begin].
+    if (focus == null) car = connectedCar()
     val samples = tone.notes.flatMap { (frequency, durationMs) ->
       val count = TONE_RATE * durationMs / 1000
       List(count) { index ->
@@ -318,8 +345,15 @@ internal class VoiceAudio(private val context: Context) {
     return engine
   }
 
+  /** In a car, media takes the same path as music. */
   private fun attributes(conversation: Boolean): AudioAttributes = AudioAttributes.Builder()
-    .setUsage(if (conversation) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_ASSISTANT)
+    .setUsage(
+      when {
+        conversation -> AudioAttributes.USAGE_VOICE_COMMUNICATION
+        car != null -> AudioAttributes.USAGE_MEDIA
+        else -> AudioAttributes.USAGE_ASSISTANT
+      },
+    )
     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
     .build()
 

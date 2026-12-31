@@ -8,6 +8,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.bluetooth.BluetoothA2dp
+import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
@@ -20,6 +21,7 @@ import android.content.pm.ServiceInfo
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.ParcelUuid
@@ -44,6 +46,9 @@ class HeadsetVoiceService : Service() {
   private lateinit var airPods: AirPodsLink
   private lateinit var wakeLock: PowerManager.WakeLock
   @Volatile private var computers: List<VoiceComputer> = emptyList()
+  /** Hands-free profile, to see whether a car is connected. Null until Bluetooth answers. */
+  @Volatile private var headset: BluetoothProfile? = null
+  private var destroyed = false
   @Volatile private var replyListeners: List<ReplyListener> = emptyList()
   private val current: VoiceComputer?
     get() = settings.currentComputerId.let { id -> computers.firstOrNull { it.id == id } } ?: computers.firstOrNull()
@@ -72,7 +77,8 @@ class HeadsetVoiceService : Service() {
   override fun onCreate() {
     super.onCreate()
     settings = VoiceSettings(this)
-    audio = VoiceAudio(this)
+    audio = VoiceAudio(this, ::connectedCar)
+    holdHeadsetProfile()
     wakeLock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "happy:voice")
     wakeLock.setReferenceCounted(false)
     session = VoiceSession(
@@ -145,6 +151,9 @@ class HeadsetVoiceService : Service() {
     airPods.release()
     session.release()
     update { Status() }
+    destroyed = true
+    headset?.let { getSystemService(BluetoothManager::class.java)?.adapter?.closeProfileProxy(BluetoothProfile.HEADSET, it) }
+    headset = null
     super.onDestroy()
   }
 
@@ -174,6 +183,38 @@ class HeadsetVoiceService : Service() {
 
       override fun onServiceDisconnected(profile: Int) = Unit
     }, BluetoothProfile.A2DP)
+  }
+
+  private fun holdHeadsetProfile() {
+    val adapter = getSystemService(BluetoothManager::class.java)?.adapter ?: return
+    adapter.getProfileProxy(this, object : BluetoothProfile.ServiceListener {
+      override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
+        if (destroyed) adapter.closeProfileProxy(profile, proxy) else headset = proxy
+      }
+
+      override fun onServiceDisconnected(profile: Int) {
+        headset = null
+      }
+    }, BluetoothProfile.HEADSET)
+  }
+
+  /** "hands-free car", "Android Auto" or null. Queries a content provider, so it runs on the session thread. */
+  @SuppressLint("MissingPermission")
+  private fun connectedCar(): String? = when {
+    headset?.connectedDevices.orEmpty().any { it.bluetoothClass?.deviceClass in CAR_CLASSES } -> "hands-free car"
+    isAndroidAutoRunning() -> "Android Auto"
+    else -> null
+  }
+
+  /** Reads the provider that androidx.car.app.connection.CarConnection wraps. */
+  private fun isAndroidAutoRunning(): Boolean = try {
+    contentResolver.query(CAR_CONNECTION_URI, arrayOf(CAR_CONNECTION_STATE), null, null, null)?.use { cursor ->
+      val column = cursor.getColumnIndex(CAR_CONNECTION_STATE)
+      column >= 0 && cursor.moveToFirst() && cursor.getInt(column) == CAR_CONNECTION_PROJECTION
+    } == true
+  } catch (error: RuntimeException) {
+    Log.w(TAG, "Could not ask Android Auto for its state: ${error.message}")
+    false
   }
 
   @SuppressLint("MissingPermission")
@@ -321,6 +362,10 @@ class HeadsetVoiceService : Service() {
     private const val EXTRA_PREVIEW = "preview"
     private const val EXTRA_COMMAND = "command"
     private const val COMMAND_REQUEST_CODE = 10
+    private val CAR_CLASSES = setOf(BluetoothClass.Device.AUDIO_VIDEO_CAR_AUDIO, BluetoothClass.Device.AUDIO_VIDEO_HANDSFREE)
+    private val CAR_CONNECTION_URI: Uri = Uri.parse("content://androidx.car.app.connection")
+    private const val CAR_CONNECTION_STATE = "CarConnectionState"
+    private const val CAR_CONNECTION_PROJECTION = 2
 
     @Volatile var status = Status()
       private set(value) {

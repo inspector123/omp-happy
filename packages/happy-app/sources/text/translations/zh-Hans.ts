@@ -666,6 +666,8 @@ export const zhHans: TranslationStructure = {
         phoneVoice: '手机语音',
         voiceFooter: '点按即可试听。OpenAI 语音使用电脑上的 OpenAI 密钥。无法使用时会改用手机语音。',
         speed: '语速',
+        phoneMicrophone: '始终使用手机麦克风',
+        phoneMicrophoneFooter: '在车内始终使用手机麦克风，因为蓝牙麦克风会让汽车开始通话。',
         status: '状态',
         connected: '已连接',
         connecting: '正在连接',

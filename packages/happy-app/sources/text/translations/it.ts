@@ -663,6 +663,8 @@ export const it: TranslationStructure = {
         phoneVoice: 'Voce del telefono',
         voiceFooter: 'Tocca una voce per ascoltarla. Le voci OpenAI usano la chiave OpenAI del computer. Se non sono disponibili, si usa la voce del telefono.',
         speed: 'Velocità della voce',
+        phoneMicrophone: 'Usa sempre il microfono del telefono',
+        phoneMicrophoneFooter: 'In auto si usa sempre il microfono del telefono, perché un microfono Bluetooth fa avviare una chiamata all\'auto.',
         status: 'Stato',
         connected: 'Connesso',
         connecting: 'Connessione in corso',

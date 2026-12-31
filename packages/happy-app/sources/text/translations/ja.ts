@@ -666,6 +666,8 @@ export const ja: TranslationStructure = {
         phoneVoice: 'スマートフォンの音声',
         voiceFooter: 'タップすると音声を試聴できます。OpenAIの音声にはコンピューターのOpenAIキーを使います。利用できないときはスマートフォンの音声を使います。',
         speed: '読み上げ速度',
+        phoneMicrophone: '常にスマートフォンのマイクを使う',
+        phoneMicrophoneFooter: '車内では常にスマートフォンのマイクを使います。Bluetoothマイクを使うと車が通話を開始するためです。',
         status: '状態',
         connected: '接続済み',
         connecting: '接続中',

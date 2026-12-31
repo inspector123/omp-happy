@@ -681,6 +681,8 @@ export const pl: TranslationStructure = {
         phoneVoice: 'Głos telefonu',
         voiceFooter: 'Dotknij głosu, aby go usłyszeć. Głosy OpenAI korzystają z klucza OpenAI na komputerze. Gdy są niedostępne, używany jest głos telefonu.',
         speed: 'Szybkość mowy',
+        phoneMicrophone: 'Zawsze używaj mikrofonu telefonu',
+        phoneMicrophoneFooter: 'W samochodzie zawsze używany jest mikrofon telefonu, bo mikrofon Bluetooth sprawia, że samochód rozpoczyna połączenie.',
         status: 'Stan',
         connected: 'Połączono',
         connecting: 'Łączenie',

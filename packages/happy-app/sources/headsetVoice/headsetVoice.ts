@@ -39,6 +39,8 @@ declare class HeadsetVoiceNativeModule extends NativeModule<{ onStatusChange: (s
     setSpeechRatePercent(percent: number): void;
     getVoice(): string;
     setVoice(voice: string, sample: string): void;
+    getAlwaysPhoneMicrophone(): boolean;
+    setAlwaysPhoneMicrophone(on: boolean): void;
 }
 
 /** Android only. Null on iOS and web, and in builds made before this feature. */
@@ -97,6 +99,15 @@ export function getSpeechRatePercent(): number {
 
 export function setSpeechRatePercent(percent: number): void {
     native?.setSpeechRatePercent(percent);
+}
+
+/** Records with the phone's microphone even without a car. In a car it is used anyway. */
+export function getAlwaysPhoneMicrophone(): boolean {
+    return native?.getAlwaysPhoneMicrophone() ?? false;
+}
+
+export function setAlwaysPhoneMicrophone(on: boolean): void {
+    native?.setAlwaysPhoneMicrophone(on);
 }
 
 export interface HeadsetVoiceOption {

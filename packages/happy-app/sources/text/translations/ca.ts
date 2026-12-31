@@ -665,6 +665,8 @@ export const ca: TranslationStructure = {
         phoneVoice: 'Veu del telèfon',
         voiceFooter: 'Toca una veu per escoltar-la. Les veus d\'OpenAI fan servir la clau d\'OpenAI de l\'ordinador. Si no estan disponibles, s\'utilitza la veu del telèfon.',
         speed: 'Velocitat de la veu',
+        phoneMicrophone: 'Fes servir sempre el micròfon del telèfon',
+        phoneMicrophoneFooter: 'En un cotxe, sempre s\'utilitza el micròfon del telèfon, perquè un micròfon Bluetooth fa que el cotxe iniciï una trucada.',
         status: 'Estat',
         connected: 'Connectat',
         connecting: 'Connectant',

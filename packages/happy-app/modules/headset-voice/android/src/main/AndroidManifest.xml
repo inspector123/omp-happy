@@ -8,6 +8,10 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+  <!-- Android Auto's connection state, read without the androidx.car.app library. -->
+  <queries>
+    <provider android:authorities="androidx.car.app.connection" />
+  </queries>
   <application>
     <service
       android:name=".HeadsetVoiceService"

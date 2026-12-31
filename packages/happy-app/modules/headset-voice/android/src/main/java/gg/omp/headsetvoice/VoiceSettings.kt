@@ -42,6 +42,11 @@ internal class VoiceSettings(context: Context) {
     get() = store.getString("voice", DEFAULT_VOICE)!!.ifEmpty { null }
     set(value) = store.edit().putString("voice", value.orEmpty()).apply()
 
+  /** Records with the phone's microphone even without a car. */
+  var alwaysPhoneMicrophone: Boolean
+    get() = store.getBoolean("always-phone-microphone", false)
+    set(value) = store.edit().putBoolean("always-phone-microphone", value).apply()
+
   fun enable(computer: ComputerRecord, stem: String) {
     add(computer)
     store.edit().putString("computer", computer.id).putString("stem", stem).putBoolean("enabled", true).apply()
@@ -62,9 +67,11 @@ internal class VoiceSettings(context: Context) {
   fun disable() {
     val speechRate = speechRatePercent
     val chosenVoice = voice
+    val phoneMicrophone = alwaysPhoneMicrophone
     store.edit().clear().apply()
     speechRatePercent = speechRate
     voice = chosenVoice
+    alwaysPhoneMicrophone = phoneMicrophone
   }
 
   fun computers(): List<VoiceComputer> = savedComputers().map { entry ->

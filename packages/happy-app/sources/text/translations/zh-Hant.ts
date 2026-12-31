@@ -665,6 +665,8 @@ export const zhHant: TranslationStructure = {
         phoneVoice: '手機語音',
         voiceFooter: '點一下即可試聽。OpenAI 語音使用電腦上的 OpenAI 金鑰。無法使用時會改用手機語音。',
         speed: '語速',
+        phoneMicrophone: '一律使用手機麥克風',
+        phoneMicrophoneFooter: '在車內一律使用手機麥克風，因為藍牙麥克風會讓汽車開始通話。',
         status: '狀態',
         connected: '已連線',
         connecting: '正在連線',

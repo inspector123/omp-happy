@@ -664,6 +664,8 @@ export const en = {
         phoneVoice: 'Phone voice',
         voiceFooter: 'Tap a voice to hear it. OpenAI voices use the computer\'s OpenAI key. The phone voice is used when they are not available.',
         speed: 'Speaking speed',
+        phoneMicrophone: 'Always use the phone\'s microphone',
+        phoneMicrophoneFooter: 'In a car, the phone\'s microphone is always used, because a Bluetooth microphone makes the car start a call.',
         status: 'Status',
         connected: 'Connected',
         connecting: 'Connecting',

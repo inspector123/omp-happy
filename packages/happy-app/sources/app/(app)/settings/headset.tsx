@@ -7,8 +7,9 @@ import { ItemGroup } from '@/components/ItemGroup';
 import { ItemList } from '@/components/ItemList';
 import { Switch } from '@/components/Switch';
 import {
-    disableHeadsetVoice, enableHeadsetVoice, getHeadsetVoice, getSpeechRatePercent, hasVoiceControl, HEADSET_VOICES, loadDescribedVoices,
-    setHeadsetVoice, setSpeechRatePercent, startHeadsetConversation, useHeadsetVoiceStatus, type HeadsetStem, type HeadsetVoiceOption,
+    disableHeadsetVoice, enableHeadsetVoice, getAlwaysPhoneMicrophone, getHeadsetVoice, getSpeechRatePercent, hasVoiceControl, HEADSET_VOICES,
+    loadDescribedVoices, setAlwaysPhoneMicrophone, setHeadsetVoice, setSpeechRatePercent, startHeadsetConversation, useHeadsetVoiceStatus,
+    type HeadsetStem, type HeadsetVoiceOption,
 } from '@/headsetVoice/headsetVoice';
 import { useHappyAction } from '@/hooks/useHappyAction';
 import { Modal } from '@/modal';
@@ -27,6 +28,7 @@ export default React.memo(function HeadsetVoiceSettingsScreen() {
     const machines = useAllMachines().filter(hasVoiceControl);
     const [speechRate, setSpeechRate] = React.useState(getSpeechRatePercent);
     const [voice, setVoice] = React.useState(getHeadsetVoice);
+    const [phoneMicrophone, setPhoneMicrophone] = React.useState(getAlwaysPhoneMicrophone);
     const enabled = saved !== null;
     // Used while voice is off. Afterwards the service knows the current computer.
     const [draft, setDraft] = React.useState<{ machineId?: string; stem?: HeadsetStem }>({});
@@ -129,6 +131,22 @@ export default React.memo(function HeadsetVoiceSettingsScreen() {
                         showChevron={false}
                     />
                 ))}
+            </ItemGroup>
+
+            <ItemGroup title={t('headsetVoice.microphone')} footer={t('headsetVoice.phoneMicrophoneFooter')}>
+                <Item
+                    title={t('headsetVoice.phoneMicrophone')}
+                    rightElement={
+                        <Switch
+                            value={phoneMicrophone}
+                            onValueChange={(value) => {
+                                setAlwaysPhoneMicrophone(value);
+                                setPhoneMicrophone(value);
+                            }}
+                        />
+                    }
+                    showChevron={false}
+                />
             </ItemGroup>
 
             <ItemGroup title={t('headsetVoice.voice')} footer={t('headsetVoice.voiceFooter')}>

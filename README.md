@@ -134,6 +134,7 @@ Each choice is spoken before it is sent. Say "no" or name another chat within th
 
 - AirPods accept one controlling app, so LibrePods and CAPod must be disconnected.
 - After a phone restart, open Happy once. Android withholds the microphone from a service that started in the background.
+- While a car is connected over Bluetooth hands-free or Android Auto, Happy records with the phone's microphone and plays its audio as media, because a Bluetooth microphone makes Android report a phone call to the car. The setting "Always use the phone's microphone" uses the phone's microphone without a car as well.
 - If another assistant opens on a Bose or similar headset, clear its "Open by default" setting and choose Happy the next time Android asks.
 
 Test without a phone, from `packages/happy-cli`:

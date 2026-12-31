@@ -58,6 +58,11 @@ class HeadsetVoiceModule : Module() {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) HeadsetVoiceService.preview(context, sample)
     }
 
+    Function("getAlwaysPhoneMicrophone") { VoiceSettings(context).alwaysPhoneMicrophone }
+
+    /** Takes effect with the next conversation. */
+    Function("setAlwaysPhoneMicrophone") { on: Boolean -> VoiceSettings(context).alwaysPhoneMicrophone = on }
+
     Function("hold") {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) HeadsetVoiceService.hold(context)
     }
