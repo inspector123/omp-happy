@@ -30,7 +30,8 @@ const OVERVIEW_CHATS = 4;
 /** A chat whose last step never finished counts as working until its file has been quiet this long. */
 const STALLED_AFTER_MS = 15 * 60_000;
 const SPOKEN_REPLY_MODEL = 'anthropic/claude-haiku-5-5';
-const SHORT_REPLY_CHARS = 220;
+/** About eight seconds of speech. A longer reply is condensed first. */
+const SHORT_REPLY_CHARS = 130;
 
 type RoutedAction = Extract<RouterDecision, { action: 'send' | 'new_chat' | 'fork' | 'switch_model' }>;
 
@@ -339,8 +340,8 @@ export class VoiceService {
         if (target) this.lastTarget = { ompSessionId: target.chatId, at: this.now() };
         const spoken = await this.condense(
             'Tell a developer wearing headphones what their AI coding chats are doing. You get each chat\'s name, its state and its latest steps, oldest first. '
-            + 'For each chat, say what it is doing now and what it finished just before. Start with the ones that are working or waiting for an answer. '
-            + 'Say only what the steps show. Use short names for the chats and plain spoken sentences, at most 75 words in total. No code, file paths, commands or lists.',
+            + 'One short sentence per chat: what it is doing now, or what it finished if it is done. Start with the ones that are working or waiting for an answer. '
+            + 'Say only what the steps show. Use two or three words to name a chat. At most 25 words in total. No code, file paths, commands or lists.',
             reports.map(({ name, state, steps }) => `# ${name}\nState: ${state}\n${steps.join('\n')}`).join('\n\n'),
         );
         return { transcript, say: spoken ?? reports.map(({ name, state }) => `${name}: ${state}.`).join(' '), next: 'done' };
@@ -528,7 +529,7 @@ export class VoiceService {
         const plain = reply.replace(/```[\s\S]*?```/g, ' ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_`#>|]+/g, '').replace(/\s+/g, ' ').trim();
         if (plain.length > 0 && plain.length <= SHORT_REPLY_CHARS) return plain;
         const spoken = await this.condense(
-            'Shorten an AI coding assistant\'s reply so it can be heard through headphones. Two or three plain sentences, at most 60 words. Lead with the result, then anything the listener must decide or do. Say what the reply says and add nothing. No code, file paths, links or lists.',
+            'Shorten an AI coding assistant\'s reply to the one thing a busy listener needs to hear: a single short sentence of at most 14 words. When the listener must decide or do something, say only that. Leave out steps, reasons, tests, side notes and anything that can wait, even when the reply stresses it. Say what the reply says and add nothing. No code, file paths, links or lists.',
             reply.slice(0, 12_000),
         );
         return spoken ?? `${plain.slice(0, SHORT_REPLY_CHARS)}. The rest is in the chat.`;
