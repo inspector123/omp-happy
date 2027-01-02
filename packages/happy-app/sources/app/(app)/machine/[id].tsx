@@ -537,7 +537,7 @@ export default function MachineDetailScreen() {
                             }
                         />
                         <Item
-                            title="Gemini"
+                            title="Antigravity"
                             showChevron={false}
                             rightElement={
                                 <Text style={{ color: metadata.cliAvailability.gemini ? '#34C759' : theme.colors.textSecondary, fontSize: 14 }}>

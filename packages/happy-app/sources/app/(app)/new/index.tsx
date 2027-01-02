@@ -84,7 +84,8 @@ const ALL_AGENTS: { key: AgentKey; label: string }[] = [
     { key: 'claude', label: 'claude code' },
     { key: 'codex', label: 'codex' },
     { key: 'openclaw', label: 'openclaw' },
-    { key: 'gemini', label: 'gemini' },
+    // Gemini models run through the Antigravity CLI; the key is what older computers understand.
+    { key: 'gemini', label: 'antigravity' },
     { key: 'omp', label: 'omp' },
 ];
 

@@ -437,7 +437,7 @@ const AgentInputStatusRow = React.memo(function AgentInputStatusRow(p: StatusRow
                                             color: p.connectionStatus.cliStatus.gemini ? theme.colors.success : theme.colors.textDestructive,
                                             ...Typography.default()
                                         }}>
-                                            gemini
+                                            antigravity
                                         </Text>
                                     </View>
                                 )}

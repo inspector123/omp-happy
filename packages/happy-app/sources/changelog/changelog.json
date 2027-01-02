@@ -1,24 +1,64 @@
 {
   "entries": [
     {
+      "title": "January 1 — Antigravity chats",
+      "summary": "",
+      "markdown": "- Choose antigravity for a new chat to use Google's Antigravity CLI. It replaces gemini in the list. Answers appear while they are written, and commands, file edits and web searches show as cards with their details.\n- The model picker in an Antigravity chat lists the models of your account.\n- Images can be sent to Antigravity chats, and a closed one can be resumed."
+    },
+    {
+      "title": "November 9 — Fork an OMP chat with another model",
+      "summary": "",
+      "markdown": "- OMP chats can be forked into a new chat from the composer's settings menu or the chat's info screen. You pick the model the new chat uses; the original chat is not changed, and a back arrow in the forked chat's header returns to it.\n- The forked chat shows the copied conversation and a notice naming the original chat and the model. Its title starts with `Fork:`.\n- Replies no longer repeat their last lines, and reasoning no longer spills into the next turn, when the agent starts another turn right after answering (for example after a todo reminder)."
+    },
+    {
+      "title": "November 6 — Mention uploaded files",
+      "summary": "",
+      "markdown": "- Files picked with the file button are now mentioned in the message box (for example `@.happy-uploads/report.pdf`) instead of being listed in a Success dialog, so sending the message hands them to the agent. Failed files are still reported in an alert.\n- Typing `@` lists recent uploads first, and suggested paths that contain spaces are quoted so OMP reads them correctly.\n- The CLI stores picked files in a hidden, git-ignored `.happy-uploads/` folder in the session's working directory instead of the folder's top level."
+    },
+    {
+      "title": "October 20 — Archive swipe kills the session",
+      "summary": "",
+      "markdown": "- Swiping a session row to archive it now kills the running session process. When the session's runner can't be reached directly, the app asks the daemon on the session's machine to stop the tracked process, then deactivates the session server-side so the row always leaves the active list.\n- The Archive action in the session info screen and the long-press menu follow the same steps.\n- The session list gains a search field and a machine filter row beneath the archived toggle. Searching matches session names, paths, and machine names, and surfaces archived matches even while archived sessions are hidden."
+    },
+    {
+      "title": "August 17 — Lower background battery use",
+      "summary": "",
+      "markdown": "- The mobile app now closes its live sync connection while backgrounded and reconnects on return, while desktop and web clients keep their existing connection behavior.\n- Failed network requests now retry on randomized exponential delays instead of synchronized fixed intervals.\n- File previews stop checking for external changes while the app is backgrounded, and repeating animations release their native loops when removed.\n- An unused duplicate camera runtime, the unused location runtime and permissions, and unnecessary iOS remote-notification background mode were removed."
+    },
+    {
+      "title": "August 14 — Accurate session status",
+      "summary": "",
+      "markdown": "- Sessions whose heartbeat expired no longer reappear as active after restarting the app.\n- Resuming an OMP session now launches the native OMP transcript from its saved project directory.\n- Checking the local CLI version no longer creates an empty, non-resumable session."
+    },
+    {
+      "title": "August 12 — Inline terminal authentication",
+      "summary": "",
+      "markdown": "- Interactive OMP commands now surface sudo password requests inside the running tool card and forward the hidden response directly to the PTY."
+    },
+    {
+      "title": "August 7 — Cleaner equations",
+      "summary": "",
+      "markdown": "- Display equations now render as formatted LaTeX, including fractions, instead of exposing delimiters and commands.\n- Inline equations now read normally in prose and lists instead of showing `\\(...\\)` and escaped symbols."
+    },
+    {
+      "title": "August 2 — Better remote session controls",
+      "summary": "",
+      "markdown": "- Remote OMP sessions now load the selected machine's model catalog before launch.\n- The fixed OMP label is now a searchable model picker that matches both model selectors and display names.\n- OMP settings now expose every native Goal action: set, show, pause, resume, and drop.\n- Goal commands sent from the composer now execute through the native terminal command path instead of becoming ordinary prompts."
+    },
+    {
       "title": "July 25 — Safer queued-message editing",
-      "summary": "Pull back offline messages for editing without risking attachments, duplicate sends, or newer drafts.",
-      "markdown": "- Offline text-only messages can be returned to the composer before sending starts.\n- Attachment sends and messages with uncertain send results stay safely non-editable.\n- Existing composer drafts are replaced only after confirmation.\n- Queued slash commands remain visible until they send."
+      "summary": "",
+      "markdown": "- Pull back offline text-only messages for editing before transmission starts.\n- Attachment sends and messages with an uncertain POST result remain queued but cannot be edited or accidentally resubmitted.\n- A newer composer draft is preserved unless replacement is explicitly confirmed, and queued slash commands remain visible."
     },
     {
       "title": "July 23 — Hidden folders",
-      "summary": "Keep selected local project folders out of session lists and launch suggestions.",
-      "markdown": "- Add exact paths under Settings → Hidden Folders.\n- Hidden paths are filtered from history, machine views, launch suggestions, worktrees, and the command palette.\n- The setting is local to this app and does not modify server data."
+      "summary": "",
+      "markdown": "- Hide exact folder paths from session lists, history, launch suggestions, and the command palette using an app-local setting."
     },
     {
-      "title": "July 22 — Reliable streamed responses",
-      "summary": "Long agent responses stay complete and in order when opened from another device.",
-      "markdown": "- Streamed response chunks now follow their server sequence during history loading.\n- Older chunks loaded after a reconnect no longer appear after the response tail."
-    },
-    {
-      "title": "July 13 — Native OMP handoff",
-      "summary": "Local and phone-created OMP sessions now use the same native terminal process.",
-      "markdown": "- Starting `omp` locally immediately creates a Happy session without replacing the native TUI.\n- Phone prompts and interrupts travel through OMP's public extension API instead of simulated keystrokes.\n- Sessions created from the phone now launch native OMP rather than ACP."
+      "title": "July 18 — Rename OMP sessions",
+      "summary": "",
+      "markdown": "- Rename an active OMP session directly from its session-list quick actions.\n- Renamed titles now stay synchronized between Happy and the underlying OMP session."
     },
     {
       "title": "June 22 — Goals and cleaner commands",
@@ -81,5 +121,5 @@
       "markdown": "- E2E encrypted sessions.\n- Voice assistant.\n- File manager with syntax highlighting.\n- Real-time sync across devices."
     }
   ],
-  "latestTitle": "July 25 — Safer queued-message editing"
+  "latestTitle": "January 1 — Antigravity chats"
 }

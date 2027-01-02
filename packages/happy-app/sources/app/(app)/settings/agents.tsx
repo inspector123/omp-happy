@@ -39,7 +39,7 @@ type FieldConfig = {
 const agentLabels: Record<AgentKey, string> = {
     claude: 'Claude Code',
     codex: 'Codex',
-    gemini: 'Gemini',
+    gemini: 'Antigravity',
     openclaw: 'OpenClaw',
 };
 

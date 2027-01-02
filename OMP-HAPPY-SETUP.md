@@ -675,7 +675,7 @@ A fork copies an OMP chat into a new chat so one step can go to a different mode
 
 ### Gemini chats (Antigravity CLI)
 
-Choosing `gemini` for a new chat in the app runs Google's Antigravity CLI (`agy`) on that computer, as does `happy gemini` or `happy antigravity` in a terminal. Install `agy` and sign in once with `agy login`. The chat talks to `agy --input-format stream-json --output-format stream-json`, its [documented headless mode](https://antigravity.google/docs/cli/headless/).
+Choosing `antigravity` for a new chat in the app runs Google's Antigravity CLI (`agy`) on that computer, as does `happy gemini` or `happy antigravity` in a terminal. Install `agy` and sign in once with `agy login`. The chat talks to `agy --input-format stream-json --output-format stream-json`, its [documented headless mode](https://antigravity.google/docs/cli/headless/).
 
 - Answers appear while they are written. Commands, file reads, edits and web searches show as the same cards other agents use.
 - The model picker in the chat lists what `agy models` offers. What the agent may do without asking is set in `~/.gemini/antigravity-cli/settings.json`; `agy` refuses anything that would need a prompt.

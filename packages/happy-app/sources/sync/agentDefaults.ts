@@ -31,7 +31,8 @@ const codeAgentDefaults: Record<AgentKey, AgentDefaultConfig> = {
     // `yolo` and maps it to the Claude SDK's bypass mode.
     claude: { permissionMode: 'bypassPermissions', modelMode: 'opus', effortLevel: 'medium' },
     codex: { permissionMode: 'yolo', modelMode: 'gpt-5.5', effortLevel: 'medium' },
-    gemini: { permissionMode: 'default', modelMode: 'gemini-2.5-pro', effortLevel: null },
+    // Antigravity. Its models and default come from the live session.
+    gemini: { permissionMode: 'default', modelMode: 'default', effortLevel: null },
     openclaw: { permissionMode: 'default', modelMode: 'default', effortLevel: null },
 };
 
@@ -39,12 +40,13 @@ export function normalizeAgentKey(flavor: string | null | undefined): AgentKey {
     if (flavor === 'codex' || flavor === 'gemini' || flavor === 'openclaw') {
         return flavor;
     }
+    if (flavor === 'antigravity') return 'gemini';
     return 'claude';
 }
 
 export function getCodeAgentDefaults(flavor: string | null | undefined): AgentDefaultConfig {
-    if (flavor === 'omp' || flavor === 'antigravity') {
-        // omp and Antigravity: no Claude leakage — model/mode come from the live session.
+    if (flavor === 'omp') {
+        // omp: no Claude leakage — model/mode come from the live session.
         return { permissionMode: 'default', modelMode: 'default', effortLevel: null };
     }
     return codeAgentDefaults[normalizeAgentKey(flavor)];
