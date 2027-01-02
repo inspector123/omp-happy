@@ -8,7 +8,7 @@ export type ImageAttachmentSendPlan = {
 };
 
 export function supportsImageAttachmentsForFlavor(flavor: ImageAttachmentFlavor): boolean {
-    return !flavor || flavor === 'claude' || flavor === 'codex' || flavor === 'omp' || flavor === 'acp';
+    return !flavor || flavor === 'claude' || flavor === 'codex' || flavor === 'omp' || flavor === 'acp' || flavor === 'antigravity';
 }
 
 export function getImageAttachmentSendPlan(opts: {

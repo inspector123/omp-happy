@@ -25,15 +25,6 @@ type MetadataOption = {
     description?: string | null;
 };
 
-const GEMINI_MODEL_FALLBACKS: ModelMode[] = [
-    { key: 'gemini-3.1-pro-preview', name: 'gemini 3.1 pro', description: 'latest & most capable' },
-    { key: 'gemini-3-flash-preview', name: 'gemini 3 flash', description: 'latest & fast' },
-    { key: 'gemini-3.1-flash-lite-preview', name: 'gemini 3.1 flash lite', description: 'latest & fastest' },
-    { key: 'gemini-2.5-pro', name: 'gemini 2.5 pro', description: 'most capable' },
-    { key: 'gemini-2.5-flash', name: 'gemini 2.5 flash', description: 'fast & efficient' },
-    { key: 'gemini-2.5-flash-lite', name: 'gemini 2.5 flash lite', description: 'fastest' },
-];
-
 export function mapMetadataOptions(options?: MetadataOption[] | null): ModeOption[] {
     if (!options || options.length === 0) {
         return [];
@@ -65,15 +56,6 @@ export function getCodexPermissionModes(translate: Translate): PermissionMode[] 
     ];
 }
 
-export function getGeminiPermissionModes(translate: Translate): PermissionMode[] {
-    return [
-        { key: 'default', name: translate('agentInput.geminiPermissionMode.default'), description: null },
-        { key: 'auto_edit', name: translate('agentInput.geminiPermissionMode.autoEdit'), description: null },
-        { key: 'yolo', name: translate('agentInput.geminiPermissionMode.yolo'), description: null },
-        { key: 'plan', name: translate('agentInput.geminiPermissionMode.plan'), description: null },
-    ];
-}
-
 export function getClaudeModelModes(): ModelMode[] {
     return [
         { key: 'default', name: 'default model', description: null },
@@ -96,10 +78,6 @@ export function getCodexModelModes(): ModelMode[] {
     ];
 }
 
-export function getGeminiModelModes(): ModelMode[] {
-    return GEMINI_MODEL_FALLBACKS;
-}
-
 export function getOpenClawPermissionModes(translate: Translate): PermissionMode[] {
     return [
         { key: 'default', name: translate('agentInput.permissionMode.default'), description: null },
@@ -107,14 +85,20 @@ export function getOpenClawPermissionModes(translate: Translate): PermissionMode
     ];
 }
 
+/** New Gemini chats run on the Antigravity CLI and get the `antigravity` flavor once they start. */
+function isAntigravity(flavor: AgentFlavor): boolean {
+    return flavor === 'gemini' || flavor === 'antigravity';
+}
+
 export function getHardcodedPermissionModes(flavor: AgentFlavor, translate: Translate): PermissionMode[] {
     if (flavor === 'codex') {
         return getCodexPermissionModes(translate);
     }
-    if (flavor === 'gemini') {
-        return getGeminiPermissionModes(translate);
+    if (isAntigravity(flavor)) {
+        // Antigravity's own settings decide what it may do.
+        return getOpenClawPermissionModes(translate).slice(0, 1);
     }
-    if (flavor === 'openclaw' || flavor === 'omp' || flavor === 'antigravity') {
+    if (flavor === 'openclaw' || flavor === 'omp') {
         return getOpenClawPermissionModes(translate);
     }
     return getClaudePermissionModes(translate);
@@ -130,13 +114,9 @@ export function getHardcodedModelModes(flavor: AgentFlavor, _translate: Translat
     if (flavor === 'codex') {
         return getCodexModelModes();
     }
-    if (flavor === 'gemini') {
-        return getGeminiModelModes();
-    }
-    if (flavor === 'openclaw' || flavor === 'omp' || flavor === 'antigravity') {
-        // omp's models are dynamic (from the session's configOptions); before a
-        // session exists, offer only "default model" instead of Claude's list.
-        // Antigravity's model is chosen on its own page, so it has only "default model".
+    if (flavor === 'openclaw' || flavor === 'omp' || isAntigravity(flavor)) {
+        // The models of omp and Antigravity come from the running session; before
+        // one exists, offer only "default model" instead of Claude's list.
         return getOpenClawModelModes();
     }
     return getClaudeModelModes();

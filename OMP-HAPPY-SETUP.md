@@ -673,22 +673,25 @@ A fork copies an OMP chat into a new chat so one step can go to a different mode
 - The back arrow at the top right of a forked chat returns to the original chat. The original's info screen does not list its forks; find them in the chat list by their `Fork:` title.
 - Forking needs the computer online and a CLI and app built from this repository. Forking from a specific earlier message is only available for Claude and Codex chats.
 
-### Antigravity conversation in the app (web bridge)
+### Gemini chats (Antigravity CLI)
 
-`happy antigravity` puts one Antigravity conversation into a Happy chat. It drives the antigravity.google.com remote-control page in a background tab of a browser that is already signed in to the Antigravity account, over the Chrome DevTools Protocol, the way a person uses the page. It does not call `agy acp` or any Antigravity API.
+Choosing `gemini` for a new chat in the app runs Google's Antigravity CLI (`agy`) on that computer, as does `happy gemini` or `happy antigravity` in a terminal. Install `agy` and sign in once with `agy login`. The chat talks to `agy --input-format stream-json --output-format stream-json`, its [documented headless mode](https://antigravity.google/docs/cli/headless/).
 
-- The chat shows the conversation's history once, then each user message, agent reply and task notice when it is final. The thinking indicator follows the page's Cancel button.
-- A message typed in the app is typed into the page and sent. While the agent works it waits and is sent when the agent is idle; a message the page queues is sent with **Send now** after 10 seconds of idle. The stop button presses the page's **Cancel**.
-- Restarts continue the same chat (the session tag is fixed per conversation for accounts with a shared secret). Messages already in the chat are never typed into Antigravity again.
-- A closed tab, a reloaded page or a browser restart is repaired within seconds. If the instance that held the conversation disappears (an `agy` restart gets a new instance name), the bridge searches the other online instances for the conversation title. Page reloads are limited to one every 5 minutes.
-- State (tab, instance, conversation id, what was posted) is in `$HAPPY_HOME_DIR/antigravity/<conversation>.json`.
+- Answers appear while they are written. Commands, file reads, edits and web searches show as the same cards other agents use.
+- The model picker in the chat lists what `agy models` offers. What the agent may do without asking is set in `~/.gemini/antigravity-cli/settings.json`; `agy` refuses anything that would need a prompt.
+- A message sent during a turn goes out when the turn ends. The stop button ends the turn.
+- `agy` cannot wait for an answer to its own questions in this mode. They show as text, and the next message answers them.
+- The transcript in `~/.gemini/antigravity-cli/brain/<conversation>/.system_generated/logs/` supplies earlier messages, turns typed in another Antigravity window, and the text of each edit.
+
+To continue a saved conversation, give its id or title:
 
 ```bash
-happy antigravity --conversation cja --cdp-port-file ~/.roxy-cdp-port-gmail \
-  [--instance amd-hollow-orbit] [--ensure-browser "<command that starts the browser>"]
+happy antigravity --conversation "CJA fork"
 ```
 
-On the workstation it runs as the systemd user unit `omp-happy-antigravity.service` (`scripts/omp-happy-antigravity/install.sh`). Archiving the chat in the app stops it; start it again with `systemctl --user start omp-happy-antigravity`.
+The chat starts with its last 10 messages and is reused on the next start. Each Antigravity program keeps its own copy of an open conversation, so two of them sending messages overwrite each other. While a conversation is open in remote control or a terminal, messages from the app wait and the chat says so.
+
+On the workstation the conversation `cja` stays open this way as the systemd user unit `omp-happy-antigravity.service` (`scripts/omp-happy-antigravity/install.sh`). Archiving the chat in the app stops it; start it again with `systemctl --user start omp-happy-antigravity`.
 
 ### Checklist for a new OMP computer
 

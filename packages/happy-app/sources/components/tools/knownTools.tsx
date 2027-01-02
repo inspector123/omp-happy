@@ -670,8 +670,7 @@ export const knownTools = {
         }).partial().passthrough(),
         result: z.object({}).partial().passthrough()
     },
-    // One step of an Antigravity agent turn ("Ran …", "Analyzed …", "Created …"),
-    // mirrored from the antigravity.google.com page by `happy antigravity`.
+    // An Antigravity tool that has no card of its own, such as "Manage task".
     'AntigravityStep': {
         title: (opts: { metadata: Metadata | null, tool: ToolCall }) => {
             const input = opts.tool.input as { verb?: unknown; title?: unknown } | undefined;

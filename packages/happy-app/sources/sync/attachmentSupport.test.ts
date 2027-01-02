@@ -6,13 +6,14 @@ import {
 } from './attachmentSupport';
 
 describe('supportsImageAttachmentsForFlavor', () => {
-    it('supports legacy sessions, Claude, Codex, OMP, and ACP', () => {
+    it('supports legacy sessions, Claude, Codex, OMP, ACP, and Antigravity', () => {
         expect(supportsImageAttachmentsForFlavor(undefined)).toBe(true);
         expect(supportsImageAttachmentsForFlavor(null)).toBe(true);
         expect(supportsImageAttachmentsForFlavor('claude')).toBe(true);
         expect(supportsImageAttachmentsForFlavor('codex')).toBe(true);
         expect(supportsImageAttachmentsForFlavor('omp')).toBe(true);
         expect(supportsImageAttachmentsForFlavor('acp')).toBe(true);
+        expect(supportsImageAttachmentsForFlavor('antigravity')).toBe(true);
     });
 
     it('rejects Gemini, OpenClaw, and unknown explicit flavors', () => {

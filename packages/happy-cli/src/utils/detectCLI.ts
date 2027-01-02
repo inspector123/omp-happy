@@ -37,7 +37,7 @@ function commandExists(command: string): boolean {
 function detectPosix(): CLIAvailability {
   const claude = commandExists('claude');
   const codex = commandExists('codex');
-  const gemini = commandExists('gemini');
+  const gemini = commandExists('agy');
 
   // OpenClaw: check command, config file, or env var
   const openclawCommand = commandExists('openclaw');
@@ -62,7 +62,7 @@ function detectWindows(): CLIAvailability {
 
   const claude = checkCommand('claude');
   const codex = checkCommand('codex');
-  const gemini = checkCommand('gemini');
+  const gemini = checkCommand('agy');
 
   // OpenClaw: check command, config file, or env var
   const openclawCommand = checkCommand('openclaw');

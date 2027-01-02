@@ -87,6 +87,23 @@ describe('buildResumeLaunch', () => {
         });
     });
 
+    it('continues the Antigravity conversation of a chat', () => {
+        const metadata = {
+            path: '/tmp/repo',
+            flavor: 'antigravity',
+            host: 'localhost',
+            homeDir: '/tmp',
+            happyHomeDir: '/tmp/.omp-happy',
+            happyLibDir: '/tmp/happy',
+            happyToolsDir: '/tmp/happy/tools',
+        };
+        expect(buildResumeLaunch(
+            { id: 'session-agy', active: false, metadata: { ...metadata, agyConversationId: 'agy-id' } },
+            { startedBy: 'daemon' },
+        )).toEqual({ cwd: '/tmp/repo', args: ['antigravity', '--conversation', 'agy-id', '--started-by', 'daemon'] });
+        expect(() => buildResumeLaunch({ id: 'session-agy', active: false, metadata })).toThrow('missing its Antigravity conversation ID');
+    });
+
     it('rejects unsupported flavors', () => {
         expect(() => buildResumeLaunch({
             id: 'session-3',

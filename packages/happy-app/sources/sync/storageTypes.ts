@@ -46,6 +46,7 @@ export const MetadataSchema = z.object({
     startedBy: z.enum(['daemon', 'terminal']).optional(),
     flavor: z.string().nullish(), // Session flavor/variant identifier
     ompSessionId: z.string().nullish(), // omp's own session id, for resume via session/load
+    agyConversationId: z.string().nullish(), // Antigravity conversation, for resume via agy --conversation
     sandbox: z.any().nullish(), // Sandbox config metadata from CLI (or null when disabled)
     dangerouslySkipPermissions: z.boolean().nullish(), // Claude --dangerously-skip-permissions mode (or null when unknown)
     advisorEnabled: z.boolean().optional(),

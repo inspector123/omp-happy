@@ -104,7 +104,7 @@ happy connect status
 |---------|-------------|
 | `happy` | Start Claude Code session (default) |
 | `happy codex` | Start Codex mode |
-| `happy gemini` | Start Gemini CLI session |
+| `happy gemini` | Start a Gemini chat (Antigravity CLI) |
 | `happy openclaw` | Start OpenClaw session |
 | `happy acp` | Start any ACP-compatible agent |
 | `happy resume <id>` | Resume a previous session |
@@ -150,7 +150,7 @@ node packages/happy-cli/bin/happy.mjs --help
 - Node.js >= 20.0.0
 - For Claude: `claude` CLI installed & logged in
 - For Codex: `codex` CLI installed & logged in
-- For Gemini: `npm install -g @google/gemini-cli` + `happy connect gemini`
+- For Gemini: the Antigravity CLI (`agy`), signed in with `agy login`
 
 ## License
 

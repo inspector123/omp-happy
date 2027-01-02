@@ -815,7 +815,8 @@ export async function startDaemon(): Promise<void> {
         let metadata = tracked.happySessionMetadataFromLocalWebhook;
         const needsFetch = (!metadata.claudeSessionId && (!metadata.flavor || metadata.flavor === 'claude'))
           || (!metadata.codexThreadId && metadata.flavor === 'codex')
-          || (!metadata.ompSessionId && metadata.flavor === 'omp');
+          || (!metadata.ompSessionId && metadata.flavor === 'omp')
+          || (!metadata.agyConversationId && metadata.flavor === 'antigravity');
         if (needsFetch) {
           logger.debug(`[DAEMON RUN] Session ${happySessionId} missing agent session ID in webhook metadata, fetching from server`);
           const serverMetadata = await fetchServerSessionMetadata(happySessionId, tracked.encryption.encryptionKey, tracked.encryption.encryptionVariant);

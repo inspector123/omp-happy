@@ -338,31 +338,8 @@ Conversation history is preserved on the server, but in-flight tool calls are in
       process.exit(0);
     }
     
-    // Handle gemini command (ACP-based agent)
-    try {
-      const { runGemini } = await import('@/gemini/runGemini');
-      
-      // Parse startedBy argument
-      let startedBy: 'daemon' | 'terminal' | undefined = undefined;
-      for (let i = 1; i < args.length; i++) {
-        if (args[i] === '--started-by') {
-          startedBy = args[++i] as 'daemon' | 'terminal';
-        }
-      }
-      
-      const {
-        credentials
-      } = await authAndSetupMachineIfNeeded();
-      await ensureDaemonRunning()
-
-      await runGemini({credentials, startedBy});
-    } catch (error) {
-      console.error(chalk.red('Error:'), error instanceof Error ? error.message : 'Unknown error')
-      if (process.env.DEBUG) {
-        console.error(error)
-      }
-      process.exit(1)
-    }
+    // Gemini chats run on the Antigravity CLI.
+    await startAntigravity(args.slice(1));
     return;
   } else if (subcommand === 'omp') {
     if (args[1] === 'attach') {
@@ -656,52 +633,7 @@ Examples:
     }
     return;
   } else if (subcommand === 'antigravity') {
-    try {
-      let startedBy: 'daemon' | 'terminal' | undefined = undefined;
-      let verbose = false;
-      let conversation: string | undefined;
-      let preferredInstance: string | undefined;
-      let cdpPortFile: string | undefined;
-      let ensureBrowserCommand: string | undefined;
-      for (let i = 1; i < args.length; i++) {
-        if (args[i] === '--started-by') {
-          startedBy = args[++i] as 'daemon' | 'terminal';
-        } else if (args[i] === '--verbose') {
-          verbose = true;
-        } else if (args[i] === '--conversation') {
-          conversation = args[++i];
-        } else if (args[i] === '--instance') {
-          preferredInstance = args[++i];
-        } else if (args[i] === '--cdp-port-file') {
-          cdpPortFile = args[++i];
-        } else if (args[i] === '--ensure-browser') {
-          ensureBrowserCommand = args[++i];
-        }
-      }
-      if (!conversation || !cdpPortFile) {
-        throw new Error('Usage: happy antigravity --conversation <title> --cdp-port-file <file> [--instance <name>] [--ensure-browser <command>]');
-      }
-
-      const { credentials } = await authAndSetupMachineIfNeeded();
-      await ensureDaemonRunning()
-
-      await runAntigravity({
-        credentials,
-        startedBy,
-        verbose,
-        conversation,
-        preferredInstance,
-        cdpPortFile,
-        ensureBrowserCommand,
-      });
-      process.exit(0)
-    } catch (error) {
-      console.error(chalk.red('Error:'), error instanceof Error ? error.message : 'Unknown error')
-      if (process.env.DEBUG) {
-        console.error(error)
-      }
-      process.exit(1)
-    }
+    await startAntigravity(args.slice(1));
     return;
   } else if (subcommand === 'logout') {
     // Keep for backward compatibility - redirect to auth logout
@@ -942,12 +874,12 @@ ${chalk.bold('Usage:')}
   happy auth              Manage authentication
   happy resume            Resume a previous Happy session by Happy session ID
   happy codex             Start Codex mode
-  happy gemini            Start Gemini mode (ACP)
+  happy gemini            Start Gemini (Antigravity CLI)
   happy omp               Start literal OMP with Happy sync
   happy omp-rpc           Prototype OMP wrapper via RPC event stream
   happy acp               Start a generic ACP-compatible agent
-  happy antigravity       Mirror an Antigravity web conversation into a Happy chat
-                            (drives antigravity.google.com in a browser tab over CDP)
+  happy antigravity       Start an Antigravity chat, or continue a saved one with
+                            --conversation <id or title>
   happy connect           Connect AI vendor API keys
   happy sandbox           Configure and manage OS-level sandboxing
   happy notify            Send push notification
@@ -1019,6 +951,31 @@ ${chalk.bold.cyan('Claude Code Options (from `claude --help`):')}
   }
 })();
 
+
+/** Starts an Antigravity chat. Ignores options meant for other agents, which the daemon passes to every chat. */
+async function startAntigravity(args: string[]): Promise<void> {
+  const option = (name: string) => {
+    const index = args.indexOf(name);
+    return index === -1 ? undefined : args[index + 1];
+  };
+  try {
+    const { credentials } = await authAndSetupMachineIfNeeded();
+    await ensureDaemonRunning();
+    await runAntigravity({
+      credentials,
+      conversation: option('--conversation'),
+      model: option('--model'),
+      startedBy: option('--started-by') === 'daemon' ? 'daemon' : 'terminal',
+    });
+    process.exit(0);
+  } catch (error) {
+    console.error(chalk.red('Error:'), error instanceof Error ? error.message : 'Unknown error');
+    if (process.env.DEBUG) {
+      console.error(error);
+    }
+    process.exit(1);
+  }
+}
 
 /**
  * Handle notification command

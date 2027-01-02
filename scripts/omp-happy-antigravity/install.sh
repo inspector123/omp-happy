@@ -1,5 +1,5 @@
 #!/bin/bash
-# Install the omp-happy Antigravity web bridge as a systemd user unit.
+# Install the omp-happy Antigravity chat as a systemd user unit.
 # Repo source of ~/.config/systemd/user/omp-happy-antigravity.service.
 set -euo pipefail
 cd "$(dirname "$0")"

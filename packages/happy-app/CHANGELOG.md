@@ -1,3 +1,9 @@
+# January 1 — Gemini chats through the Antigravity CLI
+
+- New Gemini chats run on Google's Antigravity CLI. Answers appear while they are written, and commands, file edits and web searches show as cards with their details.
+- The model picker in a Gemini chat lists the models of your Antigravity account.
+- Images can be sent to Gemini chats, and a closed Gemini chat can be resumed.
+
 # November 9 — Fork an OMP chat with another model
 
 - OMP chats can be forked into a new chat from the composer's settings menu or the chat's info screen. You pick the model the new chat uses; the original chat is not changed, and a back arrow in the forked chat's header returns to it.

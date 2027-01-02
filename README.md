@@ -71,7 +71,8 @@ In a development checkout, `pnpm cli X` and `node packages/happy-cli/bin/happy.m
 | `happy resume <happy-session-id>` | Resumes an OMP session through the native extension bridge by running `happy omp --yolo -- --resume <omp-session-id>`. |
 | `happy acp omp ...` | Starts the first, abandoned ACP attempt. It is unused and does not load the extension. |
 | `happy omp-rpc` | Starts an abandoned prototype that drives OMP through its RPC mode. It is unused and does not load the extension. |
-| `happy`, `happy claude`, `happy codex`, `happy gemini`, `happy openclaw` | Start their respective inherited backends. They do not run within an OMP session. |
+| `happy`, `happy claude`, `happy codex`, `happy openclaw` | Start their respective inherited backends. They do not run within an OMP session. |
+| `happy gemini`, `happy antigravity --conversation <id or title>` | Start a Gemini chat on Google's Antigravity CLI, or continue a saved Antigravity conversation. See [Gemini chats](OMP-HAPPY-SETUP.md#gemini-chats-antigravity-cli). |
 
 Arguments intended for native OMP must follow `--` when the internal native bridge command is invoked directly:
 

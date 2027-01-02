@@ -332,6 +332,8 @@ export type Metadata = {
   flavor?: string,
   /** omp's own session id, for resuming this conversation via session/load. */
   ompSessionId?: string
+  /** Antigravity conversation this chat continues. */
+  agyConversationId?: string
   sandbox?: SandboxConfig | null
   dangerouslySkipPermissions?: boolean | null
   advisorEnabled?: boolean
