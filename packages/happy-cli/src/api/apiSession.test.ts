@@ -1186,6 +1186,35 @@ describe('ApiSessionClient v3 messages API migration', () => {
         }
     });
 
+    it('delivers a message once when it arrives live during a fetch that also returns it', async () => {
+        const client = new ApiSessionClient('fake-token', session);
+        const onUserMessage = vi.fn();
+        client.onUserMessage(onUserMessage);
+        const message = (text: string) => ({ role: 'user', content: { type: 'text', text } });
+        const stored = (seq: number, text: string) => ({
+            id: `msg-${seq}`,
+            seq,
+            content: { t: 'encrypted', c: encryptContent(session, message(text)) },
+            localId: null,
+            createdAt: 1000,
+            updatedAt: 1000
+        });
+        const answer = Promise.withResolvers<unknown>();
+        mockAxiosGet.mockReturnValueOnce(answer.promise);
+
+        try {
+            const fetching = (client as any).fetchMessages();
+            emitSocketEvent('update', createNewMessageUpdate(1, encryptContent(session, message('first'))));
+            answer.resolve({ data: { messages: [stored(1, 'first'), stored(2, 'second')], hasMore: false } });
+            await fetching;
+
+            expect(onUserMessage.mock.calls.map(([{ content }]) => content.text)).toEqual(['first', 'second']);
+            expect((client as any).lastSeq).toBe(2);
+        } finally {
+            await client.close();
+        }
+    });
+
     it('invalidates receive sync for duplicate and stale seq values', async () => {
         const client = new ApiSessionClient('fake-token', session);
         (client as any).lastSeq = 5;

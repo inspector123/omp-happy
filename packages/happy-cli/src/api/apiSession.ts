@@ -292,6 +292,8 @@ export class ApiSessionClient extends EventEmitter {
         activeSubagents: new Set<string>(),
     };
     private lastSeq = 0;
+    /** Messages that came in live while a fetch is under way. That fetch can return them again. */
+    private liveDuringFetch: Set<number> | null = null;
     private pendingOutbox: Array<{ content: string; localId: string }> = [];
     private readonly sendSync: InvalidateSync;
     private readonly receiveSync: InvalidateSync;
@@ -392,6 +394,7 @@ export class ApiSessionClient extends EventEmitter {
                             ? (body as { content: { type: string } }).content.type
                             : 'unknown',
                     });
+                    this.liveDuringFetch?.add(messageSeq);
                     this.routeIncomingMessage(body);
                     this.lastSeq = messageSeq;
                 } else if (data.body.t === 'update-session') {
@@ -657,6 +660,15 @@ export class ApiSessionClient extends EventEmitter {
     }
 
     private async fetchMessages() {
+        this.liveDuringFetch = new Set();
+        try {
+            await this.fetchNewMessages();
+        } finally {
+            this.liveDuringFetch = null;
+        }
+    }
+
+    private async fetchNewMessages() {
         // On reconnect, skip processing existing messages — just advance lastSeq
         const skipRouting = this.skipInitialMessages;
         if (skipRouting) {
@@ -686,7 +698,7 @@ export class ApiSessionClient extends EventEmitter {
                     maxSeq = message.seq;
                 }
 
-                if (skipRouting) continue;
+                if (skipRouting || this.liveDuringFetch?.has(message.seq)) continue;
 
                 if (message.content?.t !== 'encrypted') {
                     continue;
